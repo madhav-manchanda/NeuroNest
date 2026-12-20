@@ -1,0 +1,31 @@
+# Gradle
+.gradle/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/**/build/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+local.properties
+.DS_Store
+
+# Kotlin
+*.class
+
+# Signing keys and credentials
+*.jks
+*.keystore
+key.properties
+secrets.properties
+.env
+.env.*
+!.env.example
+
+# Generated files
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Logs
+*.log
