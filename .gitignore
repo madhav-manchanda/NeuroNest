@@ -29,3 +29,10 @@ captures/
 
 # Logs
 *.log
+
+.signing/
+.kotlin/
+*.p12
+*.dpapi
+*.apk
+*.idsig

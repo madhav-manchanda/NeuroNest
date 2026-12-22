@@ -1,53 +1,37 @@
-# Universal Search Android
+# Universal Search for Android
 
-A local-first AI-powered Android universal search and device control application with configurable widgets.
+[Download the signed Android APK](https://github.com/madhav-manchanda/universal-search-android/releases/latest/download/Universal-Search.apk) · [Release notes](https://github.com/madhav-manchanda/universal-search-android/releases/latest)
 
-## Vision
+Search installed launcher apps, settings, contacts, calendar entries, media and chosen folders. Android 8 or newer. The native glass effect uses Android 13 RuntimeShader with a static background, touch lighting, magnification, edge displacement and separate RGB samples. Older devices use a translucent gradient. The launcher stays in place.
 
-Universal Search Android aims to provide one fast, consistent entry point for finding information and performing useful actions across an Android device. The experience is designed to work locally by default, with optional AI and web capabilities that the user can explicitly enable.
+## Document questions
 
-## Planned capabilities
+Ask in All or Files. For short keywords in All, tap Search inside files. Search first checks labels, tables and text, then compares passage embeddings with the question. A local extractive model can highlight a likely answer from the original wording. When two documents share a distinctive name or ID, the app can use it to look for the requested fact in the second one. Both passages are shown for verification. Try asking where a person trains when one document identifies their team and a second document lists practice venues.
 
-- Search across indexed on-device content from a single interface.
-- Configurable home-screen search and action widgets.
-- Search files and media, with access governed by Android permissions and user-selected sources.
-- Optional integrations for contacts, calendar data, and other supported device content.
-- Local text extraction and semantic search where supported by the device.
-- Optional AI-assisted queries and web search, controlled by explicit user settings.
-- Safe device actions with clear permission boundaries and confirmation for sensitive operations.
-- Incremental background indexing with controls to pause, rebuild, or clear the local index.
+These models run locally without a paid API. Web searches and online Web suggestions remain separate. The model files increase installation size. Initial inference and OCR may take time. The app labels predictions as possible answers because similar names, paraphrases, and ambiguous records can produce incorrect results. It does not perform arbitrary calculations or unlimited multi-step reasoning.
 
-## Initial architecture direction
+## Roll number lookup
 
-- **Platform:** Native Android, Kotlin, Jetpack Compose.
-- **Widgets:** Jetpack Glance.
-- **Architecture:** MVVM with clear separation between UI, domain, and data layers.
-- **Local storage and search:** Room/SQLite with FTS5 as the initial canonical local index; evaluate Android AppSearch where it adds value.
-- **Device data:** MediaStore, Storage Access Framework, and Android platform providers, subject to permissions and user consent.
-- **Background work:** WorkManager for incremental indexing.
-- **AI:** Local OCR/embedding capabilities where practical; optional cloud AI providers behind explicit opt-in.
-- **Actions:** A constrained action engine with allowlisted operations, permission checks, and user confirmation where appropriate. No arbitrary shell execution.
+Type "roll number of Madhav" or "Madhav Kumar roll no" in All or Files. The local matcher reads shared MediaStore documents and indexed folder grants. It checks labeled records and simple tables, shows competing matches, and offers an in-app excerpt. PDF pages are read with local OCR. Enable photo text to include images. The Web tab still submits queries to Google.
 
-This is an initial direction, not a final implementation contract. Architecture decisions will be documented as the project evolves.
+Supports UTF-8 text, simple CSV/TSV, DOCX, XLSX, PDF and optional photos. Limits include 8 million characters per text file, 4096 characters per line, 60 PDF pages, 24 MB of decompressed Office data across passes, 16 megapixels per photo and 100 matches. Complex layouts, encrypted files, OCR errors and unsupported formats can lead to missing or inaccurate results. Verify against the original. These live checks run separately from background indexing.
 
-## Privacy and security principles
+## Use
 
-1. Keep indexed data on-device by default.
-2. Request only the permissions needed for an enabled feature.
-3. Make data sources and indexing status visible and controllable.
-4. Do not send local content to a cloud service without explicit user opt-in.
-5. Treat external content and AI output as untrusted input.
-6. Require confirmation for sensitive or consequential device actions.
-7. Provide a way to pause indexing and clear locally stored index data.
+Open Sources to enable individual providers. Add folders through Android's system picker. Text files contribute up to 16,384 characters. Optional Latin-script OCR reads up to 8,000 characters from each eligible photo (up to 15 MB and 16 megapixels). Allow indexing to finish before searching. The local catalog contains names, metadata and extracted text in private Android storage. Clear erases the catalog and pauses updates. Pausing alone keeps the existing catalog. Resume or rebuild to update again.
 
-## Project status
+To add the widget, long press the home screen, open Widgets and choose Universal Search. The shortcut selection in Sources applies to all widget instances. Tap Search to focus the input. Scroll the category row horizontally for more filters.
 
-Planning and repository setup. Application source code has not yet been added.
+Settings shortcuts require confirmation and open Android's own controls. Select Web to see Google suggestions while typing and read results inside the app. Sources can turn off online suggestions. The All tab offers Search the web after you type. Web search sends your query to Google. The app now has INTERNET permission. The web view allows JavaScript, uses HTTPS, blocks file and content access, and disables third-party cookies. It is not a private browsing mode.
 
-## Documentation
+On Android 11 and above Files offers optional all-files access through Android settings. This grants broad read and write access. The index uses MediaStore for shared files, which may omit hidden or unindexed items. Use the folder picker for specific document trees. Other apps' private storage is excluded.
 
-- [Architecture](docs/ARCHITECTURE.md)
+## Build
 
-## License
+Use JDK 17 and Android SDK 35. Configure ANDROID_HOME or local.properties. Run `./gradlew :app:assembleDebug` or `gradlew.bat :app:assembleDebug`. The release checks are `:app:assembleRelease :app:lintRelease`. Release output from Gradle requires signing. Private signing material is excluded. Use the signed release APK for updates to an existing release installation.
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+## Scope
+
+The current matcher normalizes accents and case, supports substring and multiword queries, and recognizes settings aliases such as brightness, wifi and volume. It does not include an integrated AI chat client, full PDF parsing, or live result previews on the widget. On large libraries an initial scan can be slow. A source that becomes unavailable may require granting access again and rebuilding.
+
+See [architecture](docs/ARCHITECTURE.md) and [device checks](docs/TESTING.md).

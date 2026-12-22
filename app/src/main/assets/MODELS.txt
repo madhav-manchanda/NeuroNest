@@ -1,0 +1,6 @@
+Bundled models and vocabularies, Apache License 2.0. See Apache-2.0.txt.
+Sentence Transformers all-MiniLM-L6-v2 (quantized ONNX)
+https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+DistilBERT base cased distilled SQuAD (quantized ONNX by Xenova)
+https://huggingface.co/Xenova/distilbert-base-cased-distilled-squad
+ONNX Runtime Android is distributed under the MIT License, Copyright Microsoft Corporation.

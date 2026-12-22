@@ -1,53 +1,15 @@
-# Architecture
+# Implementation
 
-This document describes the planned architecture for the Universal Search Android application. It is an initial direction, not a final implementation contract.
+MainActivity owns Compose state, permission requests, search and allowlisted settings actions. It queries launchable activities and starts explicit components. Search uses a debounce and background work. It returns 60 results at a time.
 
-## Platform
+Refraction draws the same procedural scene in root coordinates for the background and each control. The rounded rectangle distance and its gradient determine the refraction direction. Each control owns its shader. Compose clips and disposes list items as they scroll.
 
-- **Native Kotlin Android application.** Built as a native Android app using Kotlin as the primary language.
-- **Launcher:** Keep Samsung One UI Home as the default launcher. The app integrates via widgets and deep links rather than replacing the launcher.
+Library uses Android SQLite FTS4 for catalog storage. Parameterized substring matching supports partial words, at the cost of scanning the catalog. A single executor compares provider stamps on refresh and skips extraction on unchanged items. A generation counter stops superseded scans. Refresh runs at foreground entry and via an hourly JobScheduler job when battery permits. Android can defer jobs. Contact and calendar records use provider URIs. Document grants are read only. OCR uses the bundled ML Kit Latin recognizer.
 
-## UI Layer
+SearchWidget uses RemoteViews and immutable PendingIntents. It exposes only fixed tabs. No indexed records are displayed outside the app.
 
-- **Jetpack Compose** for all UI surfaces.
-- **Jetpack Glance** for configurable home-screen widgets (search bar, action shortcuts, result previews).
+Web.kt handles debounced suggestions and the Android WebView. No JavaScript bridge to device data is provided.
 
-## Architecture Pattern
+## Document retrieval in 1.4
 
-- **MVVM / Clean Architecture** with clear separation between UI, domain, and data layers.
-- ViewModels expose state via reactive streams; use cases encapsulate business logic; repositories abstract data sources.
-
-## Data and Search Index
-
-- **Room / SQLite with FTS5** as the canonical local full-text search index.
-- **Android AppSearch** as an optional supplementary indexing layer where it adds value.
-- **MediaStore** and **Storage Access Framework (SAF)** for file and media access, governed by Android permissions and user-selected sources.
-- **Contacts and Calendar providers** accessed via ContentResolver with runtime permissions (READ_CONTACTS, READ_CALENDAR).
-
-## AI and Processing
-
-- **On-device OCR** (e.g., ML Kit Text Recognition) for extracting text from images.
-- **On-device embeddings** for semantic search where the device supports it.
-- **Optional Gemini AI and web search** — enabled only with explicit user consent via settings. No cloud transmission of local content without opt-in.
-
-## Action Engine
-
-- A constrained **Action Engine** that executes device actions (e.g., open app, toggle settings, send message).
-- **Allowlisted operations only** — no arbitrary shell execution.
-- **Permission checks** before invoking any action.
-- **User confirmation** required before sensitive or consequential actions.
-
-## Background Indexing
-
-- **WorkManager** for incremental, periodic background indexing.
-- Indexing is controllable: users can pause, rebuild, or clear the local index.
-
-## Privacy Principles
-
-- Privacy-first: all indexed data stays on-device by default.
-- Request only the permissions needed for an enabled feature.
-- Make data sources and indexing status visible and controllable.
-- Do not send local content to a cloud service without explicit user opt-in.
-- Treat external content and AI output as untrusted input.
-- Require confirmation for sensitive or consequential device actions.
-- Provide a way to pause indexing and clear locally stored index data.
+Models.kt runs quantized MiniLM embeddings and DistilBERT span extraction using ONNX Runtime CPU. The tokenizers use the matching WordPiece vocabularies. The cache holds up to 3000 normalized vectors in process memory with hashed keys. Clearing the catalog evicts it. Current allowed documents are read again on each lookup. Model input is bounded to protect memory and responsiveness. Meaning.kt considers up to 240 initial chunks and 120 additional keyword matches. A notice appears if sampling is applied. Direct matches retain priority and the document reader stops at 100 direct matches. Similarity thresholds are heuristics. Links join two different file URIs using a capitalized name or alphanumeric ID, rerank against the reformulated question, and expose both sources. This works best with English, distinct entity names, and short passages.
