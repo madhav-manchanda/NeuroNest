@@ -2,6 +2,13 @@ package com.madhav.universalsearch
 
 import android.content.*
 import android.net.Uri
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.focus.onFocusChanged
+import android.speech.RecognizerIntent
+import org.json.JSONArray
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -31,9 +38,9 @@ import androidx.compose.ui.unit.*
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.*
 
-private val ice=Color(0xffa2f6ff)
-private val mist=Color(0xffdde6ff)
-private val white=Color.White
+private val ice @Composable get()=green
+private val mist @Composable get()=muted
+private val white @Composable get()=ink
 private val aliases=mapOf("wifi" to "wi-fi","wireless" to "wi-fi","brightness" to "display","volume" to "sound","gps" to "location","power" to "battery saver","flight" to "airplane mode","lock" to "security","internet" to "wi-fi","ringtone" to "sound")
 private fun Context.apps()=packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
     .filter { it.activityInfo.exported && it.activityInfo.packageName!=packageName }
@@ -42,6 +49,7 @@ private fun Context.apps()=packageManager.queryIntentActivities(Intent(Intent.AC
     .sortedBy { it.title.folded() }
 
 class MainActivity:ComponentActivity(){
+    private var light by mutableStateOf(false)
     private val db by lazy { Library.get(this) }
     private var epoch by mutableIntStateOf(0)
     private val permission=registerForActivityResult(RequestMultiplePermissions()){ epoch++ }
@@ -57,16 +65,22 @@ class MainActivity:ComponentActivity(){
         super.onResume()
         epoch++
         schedule()
-        if(!prefs.getBoolean("pause",false))db.update()
+        scheduleUpdateCheck()
+        if(!prefs.getBoolean("pause",false))db.refreshIfNeeded()
+        if(prefs.getBoolean("autoUpdate",true)){
+            Thread {runCatching {checkForAppUpdate(notify=true,force=false)}}.start()
+        }
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0),androidx.activity.SystemBarStyle.dark(0))
+        light=prefs.getBoolean("light",false)
+        val initialBars=if(light)androidx.activity.SystemBarStyle.light(0,0) else androidx.activity.SystemBarStyle.dark(0)
+        enableEdgeToEdge(initialBars,initialBars)
         setContent {
             val studio=remember { Studio() }
-            MaterialTheme(colorScheme=darkColorScheme(primary=ice)){
-                CompositionLocalProvider(LocalStudio provides studio){
-                    Box(Modifier.fillMaxSize().background(Color(0xff15163a)).onSizeChanged { studio.size=it }.glass((-1).dp).pointerInput(Unit){
+            MaterialTheme(colorScheme=if(light)lightColorScheme(primary=Color(0xff9e0b16)) else darkColorScheme(primary=Color(0xff22f565))){
+                CompositionLocalProvider(LocalStudio provides studio,lightMode provides light,LocalTextStyle provides LocalTextStyle.current.copy(fontFamily=bodyFont)){
+                    Box(Modifier.fillMaxSize().background(if(light)Color(0xfffff8f4) else Color.Black).onSizeChanged { studio.size=it }.pointerInput(Unit){
                         awaitPointerEventScope { while(true)studio.light=awaitPointerEvent(PointerEventPass.Initial).changes.first().position }
                     }){
                         Screen()
@@ -80,9 +94,66 @@ class MainActivity:ComponentActivity(){
         var options by rememberSaveable { mutableStateOf(false) }
         var query by rememberSaveable { mutableStateOf("") }
         var tab by rememberSaveable { mutableStateOf(intent.getStringExtra("tab")?.takeIf { it in tabs }?:"All") }
+        var page by rememberSaveable { mutableStateOf(if(intent.getStringExtra("section")==REMIND)REMIND else "Search") }
+        var selectedSaved by remember {mutableStateOf<Saved?>(null)}
+        var savedVersion by remember {mutableIntStateOf(0)}
+        val personal=remember(savedVersion,epoch){savedItems()}
+        var focused by remember {mutableStateOf(false)}
+        val manager=androidx.compose.ui.platform.LocalFocusManager.current
+        val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
+        LaunchedEffect(keyboardOpen){if(!keyboardOpen && focused && query.isBlank())manager.clearFocus()}
+        val speech=rememberLauncherForActivityResult(StartActivityForResult()){r->
+            r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {query=it.take(180)}
+        }
+        fun strings(key:String):List<String>{
+            val values=JSONArray(prefs.getString(key,"[]")?:"[]")
+            return List(values.length()){values.getString(it)}
+        }
+        var recents by remember {mutableStateOf(strings("recent"))}
+        var pinned by remember {mutableStateOf(strings("pins"))}
+        fun saveList(key:String,items:List<String>){prefs.edit().putString(key,JSONArray(items).toString()).apply()}
+        val pinPicker=rememberLauncherForActivityResult(OpenDocument()){selected->
+            if(selected!=null){
+                runCatching {contentResolver.takePersistableUriPermission(selected,Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+                val key=selected.toString()
+                pinned=(listOf(key)+pinned).distinct().take(2)
+                saveList("pins",pinned)
+            }
+        }
+        fun launchPinPicker(){
+            runCatching {pinPicker.launch(arrayOf("*/*"))}
+                .onFailure {note("File picker unavailable")}
+        }
+        fun record(){
+            if(query.isBlank() || tab=="Web" || !prefs.getBoolean("history",true))return
+            recents=(listOf(query)+recents).distinct().take(8)
+            saveList("recent",recents)
+        }
+        val pins by produceState(emptyList<Hit>(),pinned,db.revision,epoch){
+            value=if(pinned.isEmpty())emptyList() else withContext(Dispatchers.IO){
+                val indexed=db.search("","Files",Int.MAX_VALUE).associateBy {it.intent.dataString}
+                pinned.mapNotNull {raw->
+                    indexed[raw] ?: runCatching {
+                        val u=Uri.parse(raw)
+                        val name=contentResolver.query(u,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)
+                            ?.use {if(it.moveToFirst())it.getString(0) else null}
+                            ?.takeIf {it.isNotBlank()}
+                            ?:u.lastPathSegment?.substringAfterLast('/')
+                            ?:"Pinned file"
+                        val mime=contentResolver.getType(u).orEmpty()
+                        val detail=when{
+                            mime.startsWith("image/")->"Photo"
+                            mime=="application/pdf"->"PDF document"
+                            mime.isNotBlank()->mime.substringAfter('/').uppercase()
+                            else->"File"
+                        }
+                        Hit(name,"Files",view(u),detail)
+                    }.getOrNull()
+                }
+            }
+        }
         var submitted by rememberSaveable { mutableStateOf("") }
         var typedWeb by remember { mutableStateOf(false) }
-        val manager=androidx.compose.ui.platform.LocalFocusManager.current
         fun searchWeb(text:String){
             if(text.isBlank())return
             submitted=text.trim()
@@ -105,13 +176,22 @@ class MainActivity:ComponentActivity(){
                 DocumentQuery(q).takeIf {tab=="Files" || manual || it.question || it.roll!=null || it.tokens.size>=2}
             else null
         }
+        DisposableEffect(Unit){
+            val handler=android.os.Handler(android.os.Looper.getMainLooper())
+            val change=Runnable {if(!prefs.getBoolean("pause",false) && !db.status.startsWith("Updating"))db.update()}
+            val observer=object:android.database.ContentObserver(handler){
+                override fun onChange(selfChange:Boolean){handler.removeCallbacks(change);handler.postDelayed(change,1800)}
+            }
+            runCatching { contentResolver.registerContentObserver(android.provider.MediaStore.Files.getContentUri("external"),true,observer) }
+            onDispose{handler.removeCallbacks(change);contentResolver.unregisterContentObserver(observer)}
+        }
         var preview by remember(documentQuery,epoch){mutableStateOf<Finding?>(null)}
         var retry by remember {mutableIntStateOf(0)}
         var report by remember(documentQuery,retry,epoch){mutableStateOf(Report())}
         LaunchedEffect(documentQuery,options,epoch,retry,db.revision){
             if(documentQuery==null || options)return@LaunchedEffect
             report=Report()
-            delay(600)
+            delay(if(documentQuery.roll!=null)90 else 175)
             report=try {
                 lookup(documentQuery){report=it}
             } catch(e:CancellationException){throw e}
@@ -119,6 +199,7 @@ class MainActivity:ComponentActivity(){
         }
         fun launch(i:Intent){runCatching { startActivity(i) }.onFailure { note("Unavailable. Check access or install a compatible app.") }}
         fun open(h:Hit){
+            record()
             if(h.kind=="Actions")confirm="Open ${h.title} settings?" to { launch(h.intent) }
             else launch(h.intent)
         }
@@ -139,7 +220,7 @@ class MainActivity:ComponentActivity(){
         LaunchedEffect(q,tab,apps,db.revision,epoch,limit,options){
             hits=emptyList()
             busy=true
-            if(options || tab=="Web")return@LaunchedEffect
+            if(options || tab=="Web" || (tab=="All" && q.isEmpty())){busy=false;return@LaunchedEffect}
             delay(100)
             val pool=apps
             val max=limit
@@ -158,25 +239,71 @@ class MainActivity:ComponentActivity(){
             busy=false
         }
         LaunchedEffect(Unit){if(intent.hasExtra("tab")&&!options && submitted.isBlank())focus.requestFocus()}
-        BackHandler(options || query.isNotEmpty() || tab!="All"){
+        fun go(dest:String){
+            manager.clearFocus()
+            page=if(dest in pages || dest in listOf("Widgets","Profile"))dest else "Search"
+            selectedSaved=null
+            options=dest=="Sources"
+            query="";submitted="";typedWeb=false
+            tab=when(dest){
+                "Docs"->"Files"
+                "Photos"->"Media"
+                "Contacts"->"People"
+                "Actions"->"Actions"
+                else->"All"
+            }
+            if(dest=="Downloads")launch(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
+            if(dest=="Settings")launch(Intent(Settings.ACTION_SETTINGS))
+        }
+        BackHandler(page!="Search" || options || focused || query.isNotEmpty() || tab!="All"){
+            if(page!="Search" || options){go("Search");return@BackHandler}
+            if(focused && query.isEmpty()){manager.clearFocus();return@BackHandler}
             if(options)options=false else if(submitted.isNotEmpty())submitted="" else if(query.isNotEmpty())query="" else tab="All"
         }
         preview?.let { source->SourcePreview(source,{preview=null}){launch(view(source.uri))} }
         confirm?.let { (title,action)->AlertDialog(onDismissRequest={confirm=null},title={Text(title)},confirmButton={TextButton({confirm=null;action()}){Text("Continue")}},dismissButton={TextButton({confirm=null}){Text("Cancel")}}) }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=18.dp)){
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=16.dp)){
             if(submitted.isNotBlank()){
                 key(submitted){Results(submitted){submitted=""}}
                 return@Column
             }
-            Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-                Text(if(options)"Sources" else if(tab=="Web")"Web" else "Universal",Modifier.weight(1f),color=white,fontSize=29.sp,fontWeight=FontWeight.SemiBold)
-                Chip(if(options)"Done" else "Sources",false){options=!options}
-            }
-            if(options){
+            TopLine(if(options)"Settings" else if(page=="Search")"NeuroNest" else page,::go)
+            Column(Modifier.weight(1f)){
+            if(page in listOf(SPACE,TICKETS,REMIND)){
+                key(page){CollectionPage(page,personal,selectedSaved){savedVersion++;selectedSaved=null}}
+            }else if(page=="Profile"){
+                var history by remember {mutableStateOf(prefs.getBoolean("history",true))}
+                Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Label("MM   ·   Local profile")
+                    Option("Recent searches",if(history)"On" else "Off"){
+                        history=!history;prefs.edit().putBoolean("history",history).apply()
+                        if(!history){recents=emptyList();saveList("recent",recents)}
+                    }
+                    Option("Pinned files","Clear"){pinned=emptyList();saveList("pins",pinned)}
+                    Option("Sources and access","Manage"){go("Sources")}
+                }
+            }else if(page=="Widgets"){
+                Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Label("Tap NeuroNest for results over your home screen. Choose the separate shortcut below.")
+                    tabs.drop(1).forEach {t->
+                        val current=remember(epoch){prefs.getString("shortcut","Actions")}
+                        Option(t,if(t==current)"Selected" else "Choose"){prefs.edit().putString("shortcut",t).apply();refreshWidgets();epoch++}
+                    }
+                    Option("Add search widget","Add"){
+                        val wm=android.appwidget.AppWidgetManager.getInstance(this@MainActivity)
+                        if(wm.isRequestPinAppWidgetSupported)wm.requestPinAppWidget(ComponentName(this@MainActivity,SearchWidget::class.java),null,null)
+                        else note("Use Widgets on your home screen")
+                    }
+                }
+            }else if(options){
                 val refresh=epoch
                 val roots=remember(refresh){folders}
                 val paused=prefs.getBoolean("pause",false)
-                LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=24.dp)){
+                LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=24.dp)){
+                    item { Label("App & controls") }
+                    item { Option("Actions","Device controls"){go("Actions")} }
+                    item { Option("Widgets","Home screen"){go("Widgets")} }
+                    item { Option("Profile","Preferences"){go("Profile")} }
                     item { Label("On this device  ·  "+db.status) }
                     item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Chip(if(paused)"Resume" else "Pause",false){set("pause",!paused)}
@@ -193,6 +320,61 @@ class MainActivity:ComponentActivity(){
                                 permission.launch(request.toTypedArray())
                             }
                             set(key,!on)
+                        }
+                    }
+                    if(android.os.Build.VERSION.SDK_INT>=31)item {
+                        val exact=remember(refresh){runCatching {getSystemService(android.app.AlarmManager::class.java)?.canScheduleExactAlarms()==true}.getOrDefault(false)}
+                        Option("Precise reminder times",if(exact)"Allowed" else "Allow"){
+                            runCatching {startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName")))}
+                                .onFailure {launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
+                        }
+                    }
+                    item {
+                        val autoSendOn=remember(refresh){AutoSendService.isEnabled(this@MainActivity)}
+                        Option("Auto-send messages",if(autoSendOn)"Enabled" else "Enable"){
+                            runCatching {startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))}
+                                .onFailure {launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
+                        }
+                    }
+                    item { Label("Updates  ·  v${remember {currentVersionName()}}") }
+                    item {
+                        val autoUpd=remember(refresh){prefs.getBoolean("autoUpdate",true)}
+                        Option("Auto-check for updates",if(autoUpd)"Enabled" else "Off"){
+                            prefs.edit().putBoolean("autoUpdate",!autoUpd).apply()
+                            scheduleUpdateCheck()
+                            epoch++
+                        }
+                    }
+                    item {
+                        var checkingUpd by remember {mutableStateOf(false)}
+                        var foundUpd by remember {mutableStateOf<UpdateInfo?>(null)}
+                        val cachedUpd=remember(refresh){storedUpdate()}
+                        val activeUpd=foundUpd?:cachedUpd
+                        val scope=rememberCoroutineScope()
+                        Option(
+                            if(activeUpd?.hasUpdate==true)"Update available · v${activeUpd.version}" else "Check for updates",
+                            if(checkingUpd)"Checking…" else if(activeUpd?.hasUpdate==true)"Download" else "Check"
+                        ){
+                            if(activeUpd?.hasUpdate==true){
+                                launch(Intent(Intent.ACTION_VIEW,Uri.parse(activeUpd.downloadUrl)))
+                            }else if(!checkingUpd){
+                                checkingUpd=true
+                                scope.launch {
+                                    val res=withContext(Dispatchers.IO){checkForAppUpdate(notify=true,force=true)}
+                                    checkingUpd=false
+                                    res.onSuccess {info->
+                                        foundUpd=info
+                                        if(info.hasUpdate){
+                                            note("Update v${info.version} available")
+                                        }else{
+                                            note("You're on the latest version (v${currentVersionName()})")
+                                        }
+                                    }.onFailure {
+                                        note("Could not check updates right now")
+                                    }
+                                    epoch++
+                                }
+                            }
                         }
                     }
                     item { Option("Android permissions","Manage"){launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))} }
@@ -217,20 +399,30 @@ class MainActivity:ComponentActivity(){
                     }}
                 }
             } else {
-                Panel(30,Modifier.fillMaxWidth()){
-                    Row(Modifier.padding(horizontal=17.dp).heightIn(min=62.dp),verticalAlignment=Alignment.CenterVertically){
-                        Canvas(Modifier.size(22.dp)){
-                            drawCircle(white,size.width*.33f,center*.8f,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-                            drawLine(white,center*1.3f,center*1.95f,2.dp.toPx(),StrokeCap.Round)
-                        }
-                        BasicTextField(query,{query=it.take(180);submitted="";typedWeb=tab=="Web"},Modifier.padding(start=12.dp).weight(1f).focusRequester(focus),singleLine=true,
-                            textStyle=MaterialTheme.typography.bodyLarge.copy(color=white,fontSize=18.sp),cursorBrush=SolidColor(ice),
+                Panel(32,Modifier.fillMaxWidth().padding(bottom=16.dp)){
+                    Row(Modifier.padding(horizontal=16.dp,vertical=8.dp).heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically){
+                        Icon(Icons.Outlined.Search,null,Modifier.size(24.dp),tint=ink)
+                        BasicTextField(query,{query=it.take(180);submitted="";typedWeb=tab=="Web"},Modifier.padding(start=12.dp).weight(1f).onFocusChanged{focused=it.isFocused}.focusRequester(focus),singleLine=true,
+                            textStyle=MaterialTheme.typography.bodyLarge.copy(fontFamily=dotFont,color=white,fontSize=16.sp),cursorBrush=SolidColor(ice),
                             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search,autoCorrectEnabled=false,keyboardType=KeyboardType.Text),
-                            keyboardActions=KeyboardActions(onSearch={if(documentQuery!=null){manager.clearFocus();if(!report.running)retry++} else if(tab=="Web")searchWeb(query) else if(tab=="All" && !busy && hits.isEmpty() && q.isNotBlank()){manual=true;manager.clearFocus()} else if(!busy && q.isNotBlank())hits.firstOrNull()?.let{open(it)}}),
-                            decorationBox={inner->Box{if(query.isEmpty())Text(if(tab=="Web")"Search Google" else "Search this device",color=mist);inner()}})
-                        if(query.isNotEmpty())TextButton({query="";submitted="";typedWeb=false}){Text("Clear")}
+                            keyboardActions=KeyboardActions(onSearch={record();if(documentQuery!=null){manager.clearFocus();if(!report.running && report.answers.isEmpty())retry++} else if(tab=="Web")searchWeb(query) else if(tab=="All" && !busy && hits.isEmpty() && q.isNotBlank()){manual=true;manager.clearFocus()} else if(!busy && q.isNotBlank())hits.firstOrNull()?.let{open(it)}}),
+                            decorationBox={inner->Box{if(query.isEmpty())Text(if(tab=="Web")"Search Google" else "Search apps, files...",fontFamily=dotFont,color=mist.copy(.75f),fontSize=16.sp);inner()}})
+                        if(query.isNotEmpty())IconButton({query="";submitted="";typedWeb=false},Modifier.size(36.dp)){Icon(Icons.Outlined.Close,"Clear",tint=muted,modifier=Modifier.size(20.dp))}
+                        else IconButton({
+                            runCatching {speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}.onFailure {note("Voice recognition unavailable")}
+                        },Modifier.size(40.dp).background(tileHigh,androidx.compose.foundation.shape.CircleShape)){Icon(Icons.Outlined.Mic,"Voice search",tint=muted,modifier=Modifier.size(22.dp))}
                     }
                 }
+                if(query.isBlank() && tab=="All" && !keyboardOpen){
+                    Deck(db.status,recents,pins,::go,{
+                        val clip=getSystemService(ClipboardManager::class.java).primaryClip
+                        val value=if(clip!=null && clip.itemCount>0)clip.getItemAt(0).text?.toString() else null
+                        if(!value.isNullOrBlank())query=value.take(180) else note("No text to paste")
+                    },{query=it},{recents=if(it.isBlank())emptyList() else recents-it;saveList("recent",recents)},::open,::launchPinPicker,{uriStr->
+                        pinned=pinned-uriStr
+                        saveList("pins",pinned)
+                    })
+                }else{
                 Row(Modifier.padding(top=12.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     tabs.forEach { name-> Chip(name,name==tab){tab=name;submitted="";typedWeb=false;if(name=="Web")focus.requestFocus()} }
                 }
@@ -245,39 +437,65 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                 } else LazyColumn(state=list,verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=14.dp)){
+                    if(q.isNotBlank() && tab=="All")items(personal.filter{it.matches(q)}.take(6)){v->SavedCard(v){go(v.kind);selectedSaved=v}}
                     if(documentQuery!=null){
                         item {
                             if(report.note.isNotBlank())Label(report.note)
-                            Label(if(report.running)"Reading documents…  ·  ${report.checked} checked" else "${report.checked} checked  ·  ${report.skipped} skipped or partial")
+                            val hasLive=report.answers.any {it.file=="Contacts" || it.file=="Calendar"}
+                            Label(if(report.running)"Searching your device…" else if(report.skipped>0)"Index unavailable" else if(db.status.startsWith("Updating") && report.answers.isEmpty())"Index updating  ·  "+db.status.substringAfter("·","").trim() else if(hasLive)"From your device" else "From your documents")
                             if(report.running)LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
-                        if(report.answers.size>1)item{Label("Multiple matches · check the source")}
-                        items(report.answers){finding->
+                        val displayAnswers=if(report.answers.any {it.proof.answer.isNotBlank()})report.answers.filter {it.proof.answer.isNotBlank()} else report.answers
+                        if(displayAnswers.size>1)item{Label("Multiple matches · check the source")}
+                        items(displayAnswers){finding->
                             Panel(22,Modifier.fillMaxWidth()){
-                                Column(Modifier.padding(16.dp)){
-                                    Text(finding.proof.label,color=mist)
+                                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                    Text(finding.proof.label,color=if(finding.proof.answer.isNotBlank())ice else mist,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                                     if(finding.proof.answer.isNotEmpty())androidx.compose.foundation.text.selection.SelectionContainer {
                                         Text(finding.proof.answer,color=ice,fontWeight=FontWeight.Bold,fontSize=if(finding.proof.answer.length<22)26.sp else 18.sp)
                                     }
                                     finding.linked?.let { first->
-                                        Text(first.proof.excerpt,color=white)
+                                        Text(first.proof.excerpt.replace("\t","  ·  "),color=white)
                                         Text(first.file+"  ·  "+first.where,color=mist,fontSize=13.sp)
-                                        TextButton({manager.clearFocus();preview=first}){Text("View first source")}
+                                        TextButton({record();manager.clearFocus();preview=first}){Text("View first source")}
                                     }
-                                    Text(finding.proof.excerpt,color=white)
+                                    Text(finding.proof.excerpt.replace("\t","  ·  "),color=white,maxLines=5,overflow=TextOverflow.Ellipsis)
                                     Text(finding.file+"  ·  "+finding.where,color=mist,fontSize=13.sp)
-                                    TextButton({manager.clearFocus();preview=finding}){Text(if(finding.linked!=null)"View second source" else "View source")}
+                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                                        if(finding.file=="Contacts" && finding.proof.label=="Phone number" && finding.proof.answer.isNotBlank()){
+                                            TextButton({
+                                                record();manager.clearFocus()
+                                                launch(Intent(Intent.ACTION_DIAL,Uri.parse("tel:"+Uri.encode(finding.proof.answer))))
+                                            }){Text("Call")}
+                                        }
+                                        if(finding.file=="Contacts" && finding.proof.label=="Email address" && finding.proof.answer.isNotBlank()){
+                                            TextButton({
+                                                record();manager.clearFocus()
+                                                launch(Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:"+Uri.encode(finding.proof.answer))))
+                                            }){Text("Email")}
+                                        }
+                                        TextButton({
+                                            record();manager.clearFocus()
+                                            if(finding.file=="Contacts" || finding.file=="Calendar")launch(Intent(Intent.ACTION_VIEW,finding.uri))
+                                            else preview=finding
+                                        }){Text(when{
+                                            finding.linked!=null->"View second source"
+                                            finding.file=="Contacts"->"Open contact"
+                                            finding.file=="Calendar"->"Open event"
+                                            else->"View source"
+                                        })}
+                                    }
                                 }
                             }
                         }
-                        if(!report.running && report.answers.isEmpty())item { Label("No matching passage found. Try fewer words or check file access.") }
+                        if(!report.running && report.answers.isEmpty())item { Label(if(db.status.startsWith("Updating"))"Still indexing documents. Results will appear automatically." else "No matching passage found. Try fewer words or check file access.") }
                         if(tab!="Files" && !allFiles())item{Option("Search shared files","Allow"){fileAccess()}}
-                        if(!report.running)item{Option("Check files again","Refresh"){retry++}}
+                        if(!report.running && !db.status.startsWith("Updating") && report.answers.isEmpty())item{Option("Document access","Sources"){go("Sources")}}
                         item {Label("Meaning search runs on this device. Check possible answers against their sources.")}
                     } else if(q.isNotBlank() && tab=="All"){
                         item{Option("Search inside files","Check"){manual=true;manager.clearFocus()}}
                     }
-                    if(documentQuery==null || hits.isNotEmpty())item { Label(if(busy)"Searching…" else if(query.isBlank())"Explore   /   "+db.status else if(hits.size==1)"1 match" else "${minOf(hits.size,limit)}${if(hits.size>limit)"+" else ""} matches") }
+                    if(query.isBlank() && tab=="All")item {Label("Type to search this device or select Web.")} else if(documentQuery==null || hits.isNotEmpty())item { Label(if(busy)"Searching…" else if(query.isBlank())"Explore   /   "+db.status else if(hits.size==1)"1 match" else "${minOf(hits.size,limit)}${if(hits.size>limit)"+" else ""} matches") }
                     if(tab=="Files" && !allFiles())item{Option("Search shared files","Allow"){fileAccess()}}
                     if(q.isNotBlank() && tab=="All"){
                         item { Option("Search the web","Google"){searchWeb(query)} }
@@ -302,27 +520,35 @@ class MainActivity:ComponentActivity(){
                                     Text(hit.title,color=white,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                                     Text(hit.detail,color=mist,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 }
-                                Text("↗",color=mist,fontSize=18.sp)
+                                if(hit.kind=="Files")IconButton({
+                                    val id=hit.intent.dataString?:return@IconButton
+                                    pinned=if(id in pinned)pinned-id else (listOf(id)+pinned).take(2)
+                                    saveList("pins",pinned)
+                                }){Icon(Icons.Outlined.PushPin,"Pin file",tint=if(hit.intent.dataString in pinned)green else muted)}
+                                else Text("↗",color=mist,fontSize=18.sp)
                             }
                         }
                     }
                     if(hits.size>limit)item { Chip("Show more",false){limit+=60} }
                 }
+                }
             }
+            }
+            if(WindowInsets.ime.getBottom(LocalDensity.current)==0)Dock(if(options || page !in pages)"Search" else page,::go)
         }
     }
 }
 
-@Composable private fun Panel(radius:Int,modifier:Modifier,body:@Composable ()->Unit){
+@Composable fun Panel(radius:Int,modifier:Modifier,body:@Composable ()->Unit){
     val shape=RoundedCornerShape(radius.dp)
     Box(modifier.shadow(4.dp,shape).clip(shape).glass(radius.dp).border(1.dp,Brush.linearGradient(listOf(Color.White.copy(.55f),Color.White.copy(.09f),Color.White.copy(.34f))),shape)){body()}
 }
-@Composable private fun Chip(text:String,active:Boolean,click:()->Unit){
+@Composable fun Chip(text:String,active:Boolean,click:()->Unit){
     Panel(24,Modifier.clickable(onClick=click)){
-        Text(text,Modifier.background(if(active)ice else Color.Transparent).padding(horizontal=16.dp,vertical=11.dp),color=if(active)Color(0xff122140) else white,fontSize=14.sp,fontWeight=FontWeight.Medium)
+        Text(text,Modifier.background(if(active)ice else Color.Transparent).padding(horizontal=16.dp,vertical=11.dp),color=if(active && !lightMode.current)Color(0xff122140) else white,fontSize=14.sp,fontWeight=FontWeight.Medium)
     }
 }
-@Composable private fun Label(text:String){ Text(text,Modifier.padding(5.dp),color=mist,fontSize=14.sp) }
+@Composable fun Label(text:String){ Text(text,Modifier.padding(5.dp),color=mist,fontSize=14.sp) }
 @Composable private fun Option(title:String,action:String,click:()->Unit){
     Panel(20,Modifier.fillMaxWidth().clickable(onClick=click)){
         Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){

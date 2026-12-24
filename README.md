@@ -1,37 +1,175 @@
-# Universal Search for Android
+<div align="center">
 
-[Download the signed Android APK](https://github.com/madhav-manchanda/universal-search-android/releases/latest/download/Universal-Search.apk) · [Release notes](https://github.com/madhav-manchanda/universal-search-android/releases/latest)
+# 🧠 NeuroNest
 
-Search installed launcher apps, settings, contacts, calendar entries, media and chosen folders. Android 8 or newer. The native glass effect uses Android 13 RuntimeShader with a static background, touch lighting, magnification, edge displacement and separate RGB samples. Older devices use a translucent gradient. The launcher stays in place.
+**Your private, on-device universal search, Mind Space, smart ticket vault, and automation hub for Android.**
 
-## Document questions
+[![Latest Release](https://img.shields.io/github/v/release/madhav-manchanda/NeuroNest?style=for-the-badge&color=22f565&labelColor=0e0c0b)](https://github.com/madhav-manchanda/NeuroNest/releases/latest)
+[![Signed Release CI](https://img.shields.io/github/actions/workflow/status/madhav-manchanda/NeuroNest/release.yml?style=for-the-badge&label=Release%20CI&labelColor=0e0c0b)](https://github.com/madhav-manchanda/NeuroNest/actions/workflows/release.yml)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=0e0c0b)](#installation)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=0e0c0b)](#tech-stack)
+[![License: MIT](https://img.shields.io/badge/License-MIT-faf5ef?style=for-the-badge&labelColor=0e0c0b)](LICENSE)
 
-Ask in All or Files. For short keywords in All, tap Search inside files. Search first checks labels, tables and text, then compares passage embeddings with the question. A local extractive model can highlight a likely answer from the original wording. When two documents share a distinctive name or ID, the app can use it to look for the requested fact in the second one. Both passages are shown for verification. Try asking where a person trains when one document identifies their team and a second document lists practice venues.
+[**Download Latest APK**](https://github.com/madhav-manchanda/NeuroNest/releases/latest) · [**Release Notes**](https://github.com/madhav-manchanda/NeuroNest/releases) · [**Architecture**](docs/ARCHITECTURE.md) · [**Report a Bug**](https://github.com/madhav-manchanda/NeuroNest/issues)
 
-These models run locally without a paid API. Web searches and online Web suggestions remain separate. The model files increase installation size. Initial inference and OCR may take time. The app labels predictions as possible answers because similar names, paraphrases, and ambiguous records can produce incorrect results. It does not perform arbitrary calculations or unlimited multi-step reasoning.
+</div>
 
-## Roll number lookup
+---
 
-Type "roll number of Madhav" or "Madhav Kumar roll no" in All or Files. The local matcher reads shared MediaStore documents and indexed folder grants. It checks labeled records and simple tables, shows competing matches, and offers an in-app excerpt. PDF pages are read with local OCR. Enable photo text to include images. The Web tab still submits queries to Google.
+## Why NeuroNest?
 
-Supports UTF-8 text, simple CSV/TSV, DOCX, XLSX, PDF and optional photos. Limits include 8 million characters per text file, 4096 characters per line, 60 PDF pages, 24 MB of decompressed Office data across passes, 16 megapixels per photo and 100 matches. Complex layouts, encrypted files, OCR errors and unsupported formats can lead to missing or inaccurate results. Verify against the original. These live checks run separately from background indexing.
+Modern phones scatter your life across dozens of apps, PDFs, screenshots, emails, and bookmarks. **NeuroNest** brings everything together into one fast, local-first Spotlight deck with bundled on-device AI — no subscription, no cloud document uploads, and no API keys required.
 
-## Use
+## ✨ Features
 
-Open Sources to enable individual providers. Add folders through Android's system picker. Text files contribute up to 16,384 characters. Optional Latin-script OCR reads up to 8,000 characters from each eligible photo (up to 15 MB and 16 megapixels). Allow indexing to finish before searching. The local catalog contains names, metadata and extracted text in private Android storage. Clear erases the catalog and pauses updates. Pausing alone keeps the existing catalog. Resume or rebuild to update again.
+| Feature | What it does |
+| :--- | :--- |
+| **Spotlight Universal Search** | Search installed apps, system settings, **Contacts** (phone & email with one-tap Call/Email), **Calendar** events, media, and chosen folders in one unified deck. |
+| **On-Device AI Document Q&A** | Ask natural-language questions (e.g. *"madhav roll number"* or *"where does X train?"*) across PDFs, DOCX, XLSX, CSV/TSV, text files, and photos. Combines persistent FTS4 indexing, ML Kit OCR, quantized `all-MiniLM-L6-v2` embeddings, and `DistilBERT SQuAD` extractive answers — even linking facts across two separate documents. |
+| **Mind Space** | Save photos, documents (up to 150 MB), or web links with AI-generated titles & summaries. Photos render with depth-effect previews; links fetch titles, clean descriptions, and preview images (with YouTube, GitHub, Reddit, Wikipedia, and product-page support). |
+| **Smart Tickets Vault** | Import train, flight, bus, movie, or event tickets from images, PDFs, text, or links. Automatically extracts PNR, routes, seats, timings, and fare into structured boarding-pass cards with a pinch-zoom original viewer and live train/flight/bus status links. |
+| **Reminders & Auto-Send** | Exact-alarm reminders with **Medicine**, **Birthday**, and **Occasion** templates and recurring schedules. Optional, strictly opt-in `AccessibilityService` can open WhatsApp, SMS, or Email and send your scheduled message automatically. |
+| **Home Screen Widget & Voice** | Floating Spotlight overlay over your launcher with a dedicated **Mic** button for voice search and a customizable quick-launch shortcut. Pin up to two files directly on the home deck. |
+| **Optical Glass UI** | Custom Jetpack Compose deck featuring spring-physics navigation, Android 13+ AGSL `RuntimeShader` lens refraction with chromatic dispersion, and per-icon motion (clean translucent fallback on Android 8–12). |
+| **Built-In Update Checker** | Checks GitHub Releases in the background and notifies you whenever a newer signed NeuroNest release is available (toggleable under **Settings → Updates**). |
 
-To add the widget, long press the home screen, open Widgets and choose Universal Search. The shortcut selection in Sources applies to all widget instances. Tap Search to focus the input. Scroll the category row horizontally for more filters.
+---
 
-Settings shortcuts require confirmation and open Android's own controls. Select Web to see Google suggestions while typing and read results inside the app. Sources can turn off online suggestions. The All tab offers Search the web after you type. Web search sends your query to Google. The app now has INTERNET permission. The web view allows JavaScript, uses HTTPS, blocks file and content access, and disables third-party cookies. It is not a private browsing mode.
+## 📥 Installation
 
-On Android 11 and above Files offers optional all-files access through Android settings. This grants broad read and write access. The index uses MediaStore for shared files, which may omit hidden or unindexed items. Use the folder picker for specific document trees. Other apps' private storage is excluded.
+1. Open [**Releases → Latest**](https://github.com/madhav-manchanda/NeuroNest/releases/latest) on your Android device (Android 8.0 / API 26 or newer).
+2. Download `NeuroNest-v*.apk`.
+3. *(Optional)* Verify the file integrity against the attached `SHA256SUMS.txt`.
+4. Install the APK (allow *Install unknown apps* for your browser/file manager if prompted).
+5. Open **NeuroNest → Settings** to pick which folders, permissions, and update preferences to enable.
 
-## Build
+> **Updating:** NeuroNest notifies you when a new release is published on GitHub. Always install a release signed with the same key to update in place without losing your local index, Mind Space items, tickets, or reminders.
 
-Use JDK 17 and Android SDK 35. Configure ANDROID_HOME or local.properties. Run `./gradlew :app:assembleDebug` or `gradlew.bat :app:assembleDebug`. The release checks are `:app:assembleRelease :app:lintRelease`. Release output from Gradle requires signing. Private signing material is excluded. Use the signed release APK for updates to an existing release installation.
+> **Auto-Send Note:** If you enable the optional auto-send feature for a reminder, turn on **NeuroNest Auto-Send** in Android Accessibility settings. If the target messaging or email app is locked behind a fingerprint/PIN app lock, disable that app lock for auto-send to complete.
 
-## Scope
+---
 
-The current matcher normalizes accents and case, supports substring and multiword queries, and recognizes settings aliases such as brightness, wifi and volume. It does not include an integrated AI chat client, full PDF parsing, or live result previews on the widget. On large libraries an initial scan can be slow. A source that becomes unavailable may require granting access again and rebuilding.
+## 🔒 Privacy & Permissions
 
-See [architecture](docs/ARCHITECTURE.md) and [device checks](docs/TESTING.md).
+All indexing, OCR, embeddings, Q&A, Mind Space storage, tickets, and reminders stay **on your device** in private Android storage. Nothing is uploaded for AI processing.
+
+| Permission | Why it is requested |
+| :--- | :--- |
+| `INTERNET` & `ACCESS_NETWORK_STATE` | Optional web search, link preview fetching in Mind Space, live ticket status links, and background GitHub release checks (`UpdateJob`). |
+| `READ_CONTACTS` / `READ_CALENDAR` | Live search across contacts and calendar events (with Call/Email/Open actions). |
+| `READ_MEDIA_*` / `MANAGE_EXTERNAL_STORAGE` *(optional)* | Indexing local documents, PDFs, and photo OCR. You can also restrict access to chosen folders via Android's system picker. |
+| `POST_NOTIFICATIONS` / `SCHEDULE_EXACT_ALARM` | Timely reminder notifications and app update alerts. |
+| `RECEIVE_BOOT_COMPLETED` | Restores scheduled reminders and periodic update checks after reboot. |
+| `BIND_ACCESSIBILITY_SERVICE` *(optional, user opt-in)* | Only used when you explicitly arm an auto-send reminder action. Never reads unrelated screens. |
+
+---
+
+## 🏗 Tech Stack
+
+- **UI:** Kotlin, Jetpack Compose, Material 3, Android 13+ AGSL `RuntimeShader`
+- **On-Device ML & OCR:** [ONNX Runtime Android](https://onnxruntime.ai/) (`all-MiniLM-L6-v2` + `DistilBERT base cased distilled SQuAD`, Apache 2.0), Google ML Kit Text Recognition & Image Labeling
+- **Storage & Search:** SQLite with batched WAL transactions & FTS4 full-text indexing, persistent source checkpoints
+- **Min / Target SDK:** Android 8.0 (`minSdk 26`) → Android 15 (`targetSdk 35`)
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/TESTING.md](docs/TESTING.md) for deeper technical notes.
+
+---
+
+## 🛠 Build from Source
+
+**Prerequisites:** JDK 17 and Android SDK 35 (`ANDROID_HOME` or `local.properties` configured).
+
+```bash
+git clone https://github.com/madhav-manchanda/NeuroNest.git
+cd NeuroNest
+
+# Run unit tests & build debug APK
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+
+# Windows PowerShell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```
+
+To build a **signed release APK** locally, set the signing environment variables:
+
+```bash
+export SIGNING_STORE_FILE=/path/to/release.keystore
+export SIGNING_STORE_PASSWORD=your_store_password
+export SIGNING_KEY_ALIAS=your_key_alias
+export SIGNING_KEY_PASSWORD=your_key_password
+
+./gradlew :app:assembleRelease
+```
+
+---
+
+## 🚀 Automated Signed Releases (GitHub Actions)
+
+This repository includes [`.github/workflows/release.yml`](.github/workflows/release.yml), which automatically tests, builds a **signed release APK**, verifies the signature, generates a `SHA256SUMS.txt`, builds categorized changelog notes from git commits, and publishes a **GitHub Release** whenever a `v*` tag is pushed.
+
+### 1. One-time Secrets Setup
+
+Go to **Repository → Settings → Secrets and variables → Actions** and add these four secrets:
+
+| Secret | Value |
+| :--- | :--- |
+| `KEYSTORE_BASE64` | Base64-encoded release keystore (`.jks` or `.p12`) |
+| `KEYSTORE_PASSWORD` | Keystore password |
+| `KEY_ALIAS` | Signing key alias |
+| `KEY_PASSWORD` | Key password |
+
+Encode your keystore to base64:
+
+```powershell
+# Windows PowerShell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("path\to\release.p12")) | Set-Clipboard
+```
+
+```bash
+# macOS / Linux
+base64 -w 0 path/to/release.p12
+```
+
+### 2. Cut a New Release
+
+1. Bump `versionCode` and `versionName` in `app/build.gradle.kts` (e.g., `versionCode = 9`, `versionName = "1.8"`).
+2. Commit using [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `perf:`, `docs:`) so release notes auto-group cleanly under **Added**, **Fixed**, and **Improved & Changed**.
+3. Tag and push:
+
+```bash
+git tag v1.8
+git push origin main --tags
+```
+
+GitHub Actions handles the rest and creates the release at `releases/tag/v1.8`. You can also trigger it manually from **Actions → Signed Release → Run workflow**.
+
+> **Security:** Never commit keystores (`.jks`, `.keystore`, `.p12`), `key.properties`, or `.signing/` to Git — all of these are already listed in `.gitignore`.
+
+---
+
+## ⚠️ Scope & Known Limitations
+
+- Initial OCR and indexing on very large photo/document libraries can take time; subsequent refreshes skip unchanged sources.
+- Always double-check AI-extracted answers, roll numbers, and ticket details against the original document or carrier ticket.
+- Bundled ONNX models increase APK size.
+- Complex scanned layouts, password-protected PDFs, or CAPTCHA-protected web pages may require manual entry.
+
+---
+
+## 🤝 Contributing
+
+Contributions, bug reports, and feature ideas are welcome!
+
+1. Fork the repository and create a feature branch (`git checkout -b feat/my-feature`).
+2. Keep changes focused and run `./gradlew :app:testDebugUnitTest :app:assembleDebug`.
+3. Open a Pull Request describing the change and how you tested it.
+
+## 📄 License & Credits
+
+Released under the [MIT License](LICENSE) — © 2026 Madhav Manchanda and NeuroNest contributors.
+
+Bundled model weights and licenses (see `app/src/main/assets/MODELS.txt`):
+- [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) — Apache 2.0
+- [`Xenova/distilbert-base-cased-distilled-squad`](https://huggingface.co/Xenova/distilbert-base-cased-distilled-squad) — Apache 2.0
+- [ONNX Runtime Android](https://onnxruntime.ai/) — MIT License (Microsoft Corporation)
+- Fonts: Doto & Instrument Sans — SIL Open Font License

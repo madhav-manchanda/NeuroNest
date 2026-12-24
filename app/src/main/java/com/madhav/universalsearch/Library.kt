@@ -38,33 +38,86 @@ fun allFiles()=Build.VERSION.SDK_INT>=30 && Environment.isExternalStorageManager
 val media=mapOf("Photos" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI,"Videos" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI,"Audio" to MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
 val controls=mapOf("Wi-Fi" to Settings.ACTION_WIFI_SETTINGS,"Bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,"Display" to Settings.ACTION_DISPLAY_SETTINGS,"Sound" to Settings.ACTION_SOUND_SETTINGS,"Battery saver" to Settings.ACTION_BATTERY_SAVER_SETTINGS,"Location" to Settings.ACTION_LOCATION_SOURCE_SETTINGS,"Security" to Settings.ACTION_SECURITY_SETTINGS,"Airplane mode" to Settings.ACTION_AIRPLANE_MODE_SETTINGS,"Accessibility" to Settings.ACTION_ACCESSIBILITY_SETTINGS,"Notifications" to if(Build.VERSION.SDK_INT>=33)Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS else Settings.ACTION_SETTINGS)
 
-class Library(val ctx:Context):SQLiteOpenHelper(ctx,"local.db",null,1) {
+class Library(val ctx:Context):SQLiteOpenHelper(ctx,"local.db",null,2) {
+    init {setWriteAheadLoggingEnabled(true)}
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE VIRTUAL TABLE catalog USING fts4(source,uri,title,description,stamp,words,tokenize=unicode61)")
+        install(db)
     }
-    override fun onUpgrade(db:SQLiteDatabase,a:Int,b:Int) {}
+    private fun install(db:SQLiteDatabase){
+        db.execSQL("CREATE VIRTUAL TABLE passages USING fts4(src,title,section,firstline,heading,body,notindexed=src,notindexed=section,notindexed=firstline,notindexed=title,notindexed=heading,tokenize=unicode61)")
+        db.execSQL("CREATE TABLE blocks(src TEXT PRIMARY KEY,lo INTEGER,hi INTEGER)")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,a:Int,b:Int){if(a<2)install(db)}
+    private fun removeBlocks(db:SQLiteDatabase,path:String){
+        db.rawQuery("SELECT lo,hi FROM blocks WHERE src=?",arrayOf(path)).use { c->
+            if(c.moveToFirst())db.execSQL("DELETE FROM passages WHERE rowid BETWEEN ? AND ?",arrayOf(c.getLong(0),c.getLong(1)))
+        }
+        db.delete("blocks","src=?",arrayOf(path))
+    }
     val queue=Executors.newSingleThreadExecutor()
     val version=AtomicInteger()
     var status by mutableStateOf(ctx.prefs.getString("status","Ready")!!)
     var revision by mutableIntStateOf(0)
     private val main=Handler(Looper.getMainLooper())
+    private var lastScan=0L
+    private var lastAccess=""
+    private fun checkpoint():String?{
+        if(Build.VERSION.SDK_INT<30)return null
+        return runCatching{
+            val volumes=MediaStore.getExternalVolumeNames(ctx).sorted().joinToString { volume->
+                volume+":"+MediaStore.getVersion(ctx,volume)+":"+MediaStore.getGeneration(ctx,volume)
+            }
+            "v17|$volumes|"+sources.keys.filter {ctx.allowed(it)}+"|"+allFiles()+"|"+ctx.folders+"|"+ctx.prefs.getBoolean("ocr",false)
+        }.getOrNull()
+    }
+    init {
+        if(status.startsWith("Updating") || status=="Ready"){
+            val count=runCatching {
+                readableDatabase.rawQuery("SELECT COUNT(*) FROM catalog",null).use { if(it.moveToFirst())it.getInt(0) else 0 }
+            }.getOrDefault(0)
+            if(count>0)status="$count indexed"
+        }
+    }
+    fun refreshIfNeeded(){
+        val access=sources.keys.filter{ctx.allowed(it)}.joinToString()+allFiles()+ctx.folders.toString()+ctx.prefs.getBoolean("ocr",false)
+        if(lastAccess==access && (status.startsWith("Updating") || SystemClock.elapsedRealtime()-lastScan<120000))return
+        lastAccess=access
+        update()
+    }
     fun update(clear:Boolean=false,done:()->Unit={}) {
         val ticket=version.incrementAndGet()
         val paused=ctx.prefs.getBoolean("pause",false)
-        status=if(clear)"Clearing…" else if(paused)"Paused" else "Updating…"
+        if(clear)status="Clearing…" else if(paused)status="Paused"
         queue.execute {
             var message="Paused"
             try {
                 val db=writableDatabase
                 if(clear){
+                    ctx.prefs.edit().remove("checkpoint").apply()
+                    db.execSQL("DELETE FROM passages")
+                    db.execSQL("DELETE FROM blocks")
                     Models.clear()
                     db.execSQL("DELETE FROM catalog")
                     db.execSQL("VACUUM")
                     message="Index cleared"
-                } else if(!paused && ticket==version.get()) message=scan(db,ticket)
+                } else if(!paused && ticket==version.get()){
+                    val check=checkpoint()
+                    if(!clear && check!=null && check==ctx.prefs.getString("checkpoint",null) && System.currentTimeMillis()-ctx.prefs.getLong("lastFull",0) in 0L..21600000L){
+                        val cached=ctx.prefs.getString("lastComplete",null)?:status
+                        main.post {if(ticket==version.get())status=cached;done()}
+                        return@execute
+                    }
+                    main.post {if(ticket==version.get())status="Updating…"}
+                    message=scan(db,ticket)
+                    if(ticket==version.get() && check!=null && check==checkpoint()){
+                        ctx.prefs.edit().putString("checkpoint",check).putLong("lastFull",System.currentTimeMillis()).putString("lastComplete",message).apply()
+                    }
+                }
             } catch(e:Exception){message="Update failed · try rebuilding"}
             main.post {
                 if(ticket==version.get()){
+                    lastScan=SystemClock.elapsedRealtime()
                     status=message
                     ctx.prefs.edit().putString("status",message).apply()
                     revision++
@@ -82,17 +135,79 @@ class Library(val ctx:Context):SQLiteOpenHelper(ctx,"local.db",null,1) {
         val ocr=ctx.prefs.getBoolean("ocr",false)
         val reader=if(ocr)TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) else null
         fun checkActive(){ check(version.get()==ticket) }
-        fun save(source:String,uri:Uri,name:String,detail:String,stamp:String,extract:()->String={""}){
+        var lastNotify=0L
+        val batch=mutableListOf<Array<Any?>>()
+        val pendingBlocks=mutableListOf<Triple<Long?,Array<Any?>,List<Block>>>()
+        fun flush(){
+            if(batch.isEmpty() && pendingBlocks.isEmpty())return
+            db.beginTransactionNonExclusive()
+            try {
+                if(batch.isNotEmpty()){
+                    db.compileStatement("INSERT OR REPLACE INTO catalog(rowid,source,uri,title,description,stamp,words) VALUES(?,?,?,?,?,?,?)").use { stmt->
+                        for(record in batch){
+                            record.forEachIndexed { i,v->android.database.DatabaseUtils.bindObjectToProgram(stmt,i+1,v) }
+                            stmt.executeInsert()
+                        }
+                    }
+                    batch.clear()
+                }
+                if(pendingBlocks.isNotEmpty()){
+                    val insPass=db.compileStatement("INSERT INTO passages(src,title,section,firstline,heading,body) VALUES(?,?,?,?,?,?)")
+                    val insCat=db.compileStatement("INSERT OR REPLACE INTO catalog(rowid,source,uri,title,description,stamp,words) VALUES(?,?,?,?,?,?,?)")
+                    try {
+                        for((prevId,catRow,blocks) in pendingBlocks){
+                            val uriStr=catRow[2] as String
+                            val titleStr=catRow[3] as String
+                            if(prevId!=null)removeBlocks(db,uriStr)
+                            if(blocks.isNotEmpty()){
+                                var lo=0L;var hi=0L
+                                for(block in blocks){
+                                    insPass.clearBindings()
+                                    insPass.bindString(1,uriStr);insPass.bindString(2,titleStr)
+                                    insPass.bindString(3,block.section);insPass.bindLong(4,block.first.toLong())
+                                    insPass.bindString(5,block.header);insPass.bindString(6,block.body)
+                                    hi=insPass.executeInsert()
+                                    if(lo==0L)lo=hi
+                                }
+                                db.execSQL("INSERT OR REPLACE INTO blocks VALUES(?,?,?)",arrayOf<Any>(uriStr,lo,hi))
+                            }
+                            catRow.forEachIndexed { i,v->android.database.DatabaseUtils.bindObjectToProgram(insCat,i+1,v) }
+                            insCat.executeInsert()
+                        }
+                    } finally {insPass.close();insCat.close()}
+                    pendingBlocks.clear()
+                }
+                db.setTransactionSuccessful()
+            }finally {db.endTransaction()}
+        }
+        fun save(source:String,uri:Uri,name:String,detail:String,stamp:String,sizeBytes:Long=0L,extract:()->String={""}){
             checkActive()
             val previous=old.remove(uri.toString())
             count++
-            val signature="$stamp|$name|$detail|$source"
+            val revisionKey=if(source=="Media" && detail=="Photos" && ocr)"3" else "2"
+            val signature="$revisionKey|$stamp|$name|$detail|$source"
             if(previous?.second==signature)return
+            if(previous?.second=="failed|$signature"){missed++;return}
             var failed=false
             val extra=runCatching { extract() }.getOrElse { failed=true; missed++; "" }
             checkActive()
-            db.execSQL("INSERT OR REPLACE INTO catalog(rowid,source,uri,title,description,stamp,words) VALUES(?,?,?,?,?,?,?)",
-                arrayOf<Any?>(previous?.first,source,uri.toString(),name.take(400),detail.take(200),if(failed)"" else signature,"$name $detail $extra".folded()))
+            val blocks=if(sizeBytes<=25000000L && ((source=="Files" && name.substringAfterLast('.').lowercase() !in setOf("png","jpg","jpeg","webp")) || (source=="Media" && detail=="Photos" && extra.isNotEmpty())))
+                runCatching {ctx.extractBlocks(uri,name,extra,::checkActive)}.getOrElse {failed=true;missed++;emptyList()} else emptyList()
+            checkActive()
+            val catRow=arrayOf<Any?>(previous?.first,source,uri.toString(),name.take(400),detail.take(200),if(failed)"failed|$signature" else signature,"$name $detail $extra".folded())
+            if(previous==null && blocks.isEmpty()){
+                batch.add(catRow)
+                if(batch.size>=60)flush()
+                return
+            }
+            pendingBlocks.add(Triple(previous?.first,catRow,blocks))
+            if(pendingBlocks.size>=20){
+                flush()
+                if(SystemClock.elapsedRealtime()-lastNotify>2000){
+                    lastNotify=SystemClock.elapsedRealtime()
+                    main.post {if(ticket==version.get()){status="Updating · $count";revision++}}
+                }
+            }
         }
         try {
             fun provider(key:String,uri:Uri,columns:Array<String>,where:String?=null,body:(android.database.Cursor)->Unit){
@@ -109,26 +224,29 @@ class Library(val ctx:Context):SQLiteOpenHelper(ctx,"local.db",null,1) {
                 val date=java.text.DateFormat.getDateInstance().format(java.util.Date(it.getLong(2)))
                 save("Calendar",ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,it.getLong(0)),it.getString(1)?:return@provider,"$date "+it.getString(3).orEmpty(),"")
             }
-            media.forEach { (kind,base)->
+            fun loadMedia()=media.forEach { (kind,base)->
                 provider(if(Build.VERSION.SDK_INT>=33)kind else "Media",base,arrayOf("_id","_display_name","date_modified","_size","width","height").let { if(kind=="Photos")it else it.copyOfRange(0,4) }){
                     val uri=ContentUris.withAppendedId(base,it.getLong(0))
-                    val recognize=kind=="Photos" && reader!=null && it.getLong(3) in 1..15000000 && it.getLong(4)*it.getLong(5) in 1..16000000
+                    val recognize=kind=="Photos" && reader!=null && it.getLong(3) in 1..48000000
                     save("Media",uri,it.getString(1)?:return@provider,kind,"${it.getLong(2)}:$recognize"){
-                        if(recognize)Tasks.await(reader!!.process(InputImage.fromFilePath(ctx,uri))).text.take(8000) else ""
+                        if(recognize)ctx.scaledImage(uri).let { bitmap->try {reader!!.readPage(bitmap).joinToString("\n").take(16000)}finally {bitmap.recycle()} } else ""
                     }
                 }
             }
+            if(!ocr)loadMedia()
+            flush()
             if(allFiles()){
                 val files=MediaStore.Files.getContentUri("external")
                 runCatching {
-                    resolver.query(files,arrayOf("_id","_display_name","relative_path","date_modified","mime_type"),"media_type=0 AND mime_type IS NOT NULL",null,null)?.use {
+                    resolver.query(files,arrayOf("_id","_display_name","relative_path","date_modified","mime_type","_size","generation_modified"),"media_type IN (0,6) AND mime_type IS NOT NULL",null,"date_modified DESC")?.use {
                         while(it.moveToNext()){
                             checkActive()
                             val title=it.getString(1)?:continue
                             val path=it.getString(2).orEmpty()
                             if(path.startsWith("Android/data/") || path.startsWith("Android/obb/"))continue
                             val file=ContentUris.withAppendedId(files,it.getLong(0))
-                            save("Files",file,title,path,it.getString(3).orEmpty()){
+                            val size=it.getLong(5)
+                            save("Files",file,title,path,"${it.getLong(3)}:$size:${it.getLong(6)}",size){
                                 if(it.getString(4).startsWith("text/"))resolver.openInputStream(file)?.bufferedReader()?.use { input->
                                     val buffer=CharArray(16384)
                                     String(buffer,0,input.read(buffer).coerceAtLeast(0))
@@ -167,8 +285,10 @@ class Library(val ctx:Context):SQLiteOpenHelper(ctx,"local.db",null,1) {
                 }
             }
             checkActive()
-            old.values.forEach { db.delete("catalog","rowid=?",arrayOf(it.first.toString())) }
-        } finally {reader?.close()}
+            if(ocr)loadMedia()
+            flush()
+            old.forEach { (path,item)->removeBlocks(db,path);db.delete("catalog","rowid=?",arrayOf(item.first.toString())) }
+        } finally {runCatching {flush()};reader?.close()}
         return "$count indexed"+if(missed>0)" · $missed unavailable" else ""
     }
     fun search(query:String,tab:String,limit:Int):List<Hit>{
@@ -179,7 +299,11 @@ class Library(val ctx:Context):SQLiteOpenHelper(ctx,"local.db",null,1) {
         val args=mutableListOf<String>()
         if(tab!="All")args+=tab
         val where=if(tab=="All")"1" else "source=?"
-        val matches=tokens.joinToString("") { args+=it; " AND instr(words,?)>0" }
+        val searchable=Regex("""[\p{L}\p{N}]+""").findAll(query).map {it.value}.take(12).toList()
+        val matches=if(searchable.isNotEmpty()){
+            args+=searchable.joinToString(" "){it+"*"}
+            " AND words MATCH ?"
+        }else tokens.joinToString("") { args+=it; " AND instr(words,?)>0" }
         val out=mutableListOf<Hit>()
         readableDatabase.rawQuery("SELECT source,uri,title,description FROM catalog WHERE $where$matches ORDER BY title COLLATE NOCASE",args.toTypedArray()).use {
             while(out.size<limit && it.moveToNext()){

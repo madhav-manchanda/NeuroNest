@@ -29,7 +29,7 @@ class Meaning(private val query:DocumentQuery){
             val chunk=text.substring(start,minOf(start+450,text.length)).trim()
             if(chunk.length>=3){
                 val tokens=terms(chunk)
-                val hits=tokens.intersect(query.tokens).size
+                val hits=query.tokens.count {tokenMatches(tokens,it)}
                 val entities=entity.findAll(chunk).map {it.value.folded()}.filter {it !in generic && it !in query.tokens}.toSet()
                 val evidence=Evidence("",chunk,line,chunk,"Related passage")
                 val part=Part(Finding(file,uri,location,evidence),tokens,entities,hits)
@@ -52,13 +52,22 @@ class Meaning(private val query:DocumentQuery){
             coroutineContext.ensureActive()
             p.score=dot(q,model.vector(p.text))
         }
+        val expectsDigits=query.tokens.any {it in setOf("number","registration","roll","enrollment","id","code","phone","pin")}
+        val queryEntities=query.tokens.filterNot {
+            it in generic || it in institutionTerms || it in setOf("number","details","detail","id","roll","registration","enrollment","code","phone","email")
+        }.toSet()
         // A name alone can dominate cosine similarity. Check the requested fact separately.
         fun supports(subject:Part,passage:Part):Boolean {
+            val docWords=passage.words+terms(subject.source.file.substringBeforeLast('.'))
+            val strictEntity=query.roll!=null || expectsDigits || passage.score<0.44f
+            if(strictEntity && queryEntities.isNotEmpty() && queryEntities.none {tokenMatches(docWords,it)})return false
             val names=entity.findAll(subject.text).map {it.value.folded()}.filter {it !in generic}.toSet()
-            if(names.intersect(query.tokens).isEmpty())return true
-            val rest=query.tokens-names
-            if(rest.isEmpty())return query.qualifier.isNotEmpty() && passage.words.intersect(query.qualifier).isNotEmpty()
-            if(passage.words.containsAll(rest))return true
+            val matchedNames=names.filter {n->query.tokens.any {q->q==n || (q.length>=4 && q.endsWith("s") && !q.endsWith("ss") && q.dropLast(1)==n)}}.toSet()
+            if(matchedNames.isEmpty())return true
+            val rest=(query.tokens-matchedNames).filterNot {q->q in institutionTerms && docWords.any {it in institutionHints}}.toSet()
+            if(rest.isEmpty())return query.qualifier.isEmpty() || docWords.intersect(query.qualifier).isNotEmpty()
+            if(termsMatchAll(docWords,rest))return true
+            if(expectsDigits && Regex("""\b\d{6,14}\b""").containsMatchIn(passage.text))return true
             val intent=(if(query.qualifier.isNotEmpty())query.text.substringBefore(' ')+" " else "")+rest.joinToString(" ")
             return dot(model.vector(intent),model.vector(passage.text))>=0.115f
         }
@@ -96,16 +105,20 @@ class Meaning(private val query:DocumentQuery){
             }
         }
         val best=ordered.first().score
+        val scored=mutableListOf<Pair<Float,Finding>>()
         for(p in ordered){
             coroutineContext.ensureActive()
-            if(p.score<maxOf(0.34f,best-0.18f) || out.size>=4)break
+            if(p.score<maxOf(0.28f,best-0.22f) || scored.size>=6)break
             if(existing.any {it.uri==p.source.uri && it.proof.original.contains(p.text)} ||
                 out.any {it.uri==p.source.uri && it.proof.original==p.text || it.linked==p.source})continue
             if(!supports(p,p))continue
-            val answer=if(!direct && p.score>=0.46f && (query.question || query.tokens.size>=2) && out.none {it.linked!=null})
-                model.answer(query.text,p.text) else null
-            out+=if(answer!=null)p.source.copy(proof=p.source.proof.copy(answer=answer,label="Possible answer")) else p.source
+            val answer=if(!direct && p.score>=0.28f && (query.question || query.tokens.size>=2) && out.none {it.linked!=null})
+                model.answer(query.text,p.text)?.takeIf {it.any(Char::isLetterOrDigit)} else null
+            val rank=p.score+(if(!answer.isNullOrBlank())0.25f else 0f)+(if(expectsDigits && answer?.any(Char::isDigit)==true)0.22f else 0f)
+            val finding=if(!answer.isNullOrBlank())p.source.copy(proof=p.source.proof.copy(answer=answer,label="AI answer")) else p.source
+            scored+=rank to finding
         }
-        return out
+        out+=scored.sortedByDescending {it.first}.map {it.second}.take(4)
+        return if(out.any {it.proof.answer.isNotBlank()}) out.filter {it.proof.answer.isNotBlank()} else out.take(2)
     }
 }

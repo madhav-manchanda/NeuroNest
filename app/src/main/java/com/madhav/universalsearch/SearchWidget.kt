@@ -13,7 +13,8 @@ class SearchWidget:AppWidgetProvider(){
         ids.forEach { id ->
             m.updateAppWidget(id,RemoteViews(c.packageName,R.layout.widget).apply {
                 setTextViewText(R.id.shortcut,target)
-                setOnClickPendingIntent(R.id.find,launch("All"))
+                setOnClickPendingIntent(R.id.find,PendingIntent.getActivity(c,400+id,Intent(c,QuickSearch::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                setOnClickPendingIntent(R.id.mic,PendingIntent.getActivity(c,500+id,Intent(c,QuickSearch::class.java).putExtra("voice",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 setOnClickPendingIntent(R.id.shortcut,launch(target))
             })
         }
