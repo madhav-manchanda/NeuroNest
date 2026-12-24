@@ -292,4 +292,40 @@ class QueryTest {
         assertEquals("AD",profileInitials("  alex   marie   doe  "))
         assertEquals("A",profileInitials("A"))
     }
+
+    @Test fun updateCheckFiveDaySchedule() {
+        val fiveDays=5L*24L*3600_000L
+        assertEquals(fiveDays,UPDATE_INTERVAL_MS)
+        assertEquals(fiveDays,UPDATE_CHECK_THROTTLE_MS)
+        val t0=1_700_000_000_000L
+        assertTrue(shouldCheckForUpdate(0L,t0))
+        assertFalse(shouldCheckForUpdate(t0,t0+fiveDays-1000L))
+        assertTrue(shouldCheckForUpdate(t0,t0+fiveDays))
+        assertTrue(shouldCheckForUpdate(t0,t0+fiveDays+3600_000L))
+        assertTrue(shouldCheckForUpdate(t0+1000L,t0))
+    }
+
+    @Test fun refreshRateSelectionAndBatterySaver() {
+        val opts120=buildRefreshOptions(listOf(60f,120f,90f,48f))
+        assertEquals("auto",opts120.first().id)
+        assertEquals("Native (120 Hz)",opts120.first().label)
+        assertTrue(opts120.any {it.id=="60"})
+        assertTrue(opts120.any {it.id=="30"})
+
+        assertEquals(120f,resolveTargetRefreshHz("auto",120f,batterySaver=false))
+        assertEquals(60f,resolveTargetRefreshHz("60",120f,batterySaver=false))
+        assertEquals(30f,resolveTargetRefreshHz("auto",120f,batterySaver=true))
+        assertEquals(30f,resolveTargetRefreshHz("60",120f,batterySaver=true))
+        assertEquals(120f,resolveTargetRefreshHz("auto",120f,batterySaver=true,autoDropInBatterySaver=false))
+        assertEquals(60f,resolveTargetRefreshHz("90",60f,batterySaver=false))
+
+        val modes=listOf(
+            DisplayModeSpec(1,1080,2340,60f),
+            DisplayModeSpec(2,1080,2340,120f),
+            DisplayModeSpec(3,720,1560,120f)
+        )
+        assertEquals(2,pickDisplayModeId(modes,1080,2340,120f))
+        assertEquals(1,pickDisplayModeId(modes,1080,2340,60f))
+        assertEquals(1,pickDisplayModeId(modes,1080,2340,30f))
+    }
 }

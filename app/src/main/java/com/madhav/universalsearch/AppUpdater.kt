@@ -19,10 +19,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 const val UPDATE_REPO="madhav-manchanda/NeuroNest"
+const val UPDATE_INTERVAL_DAYS=5
 private const val UPDATE_CHANNEL="updates"
 private const val UPDATE_JOB_ID=43
-private const val UPDATE_INTERVAL_MS=12L*3600_000L
-private const val UPDATE_CHECK_THROTTLE_MS=6L*3600_000L
+internal const val UPDATE_INTERVAL_MS=UPDATE_INTERVAL_DAYS*24L*3600_000L
+internal const val UPDATE_CHECK_THROTTLE_MS=UPDATE_INTERVAL_DAYS*24L*3600_000L
+
+internal fun shouldCheckForUpdate(lastCheckMs:Long,nowMs:Long,throttleMs:Long=UPDATE_CHECK_THROTTLE_MS):Boolean {
+    if(lastCheckMs<=0L)return true
+    val elapsed=nowMs-lastCheckMs
+    return elapsed<0L || elapsed>=throttleMs
+}
 
 data class UpdateInfo(
     val version:String,
@@ -149,7 +156,7 @@ fun Context.storedUpdate():UpdateInfo?{
 
 fun Context.checkForAppUpdate(notify:Boolean=true,force:Boolean=false):Result<UpdateInfo>{
     val now=System.currentTimeMillis()
-    if(!force && now-prefs.getLong("lastUpdateCheck",0L) in 0L..UPDATE_CHECK_THROTTLE_MS){
+    if(!force && !shouldCheckForUpdate(prefs.getLong("lastUpdateCheck",0L),now)){
         val cached=storedUpdate()
         if(cached!=null)return Result.success(cached)
         return Result.success(UpdateInfo(currentVersionName(),"https://github.com/$UPDATE_REPO/releases/latest",hasUpdate=false))
@@ -194,15 +201,20 @@ fun Context.scheduleUpdateCheck(){
     val scheduler=getSystemService(JobScheduler::class.java)?:return
     if(!prefs.getBoolean("autoUpdate",true)){
         scheduler.cancel(UPDATE_JOB_ID)
+        prefs.edit().remove("updateJobIntervalMs").apply()
         return
     }
-    if(scheduler.getPendingJob(UPDATE_JOB_ID)==null){
+    val registeredInterval=prefs.getLong("updateJobIntervalMs",0L)
+    if(scheduler.getPendingJob(UPDATE_JOB_ID)==null || registeredInterval!=UPDATE_INTERVAL_MS){
         val job=JobInfo.Builder(UPDATE_JOB_ID,ComponentName(this,UpdateJob::class.java))
             .setPeriodic(UPDATE_INTERVAL_MS)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true)
             .build()
-        runCatching {scheduler.schedule(job)}
+        runCatching {
+            scheduler.schedule(job)
+            prefs.edit().putLong("updateJobIntervalMs",UPDATE_INTERVAL_MS).apply()
+        }
     }
 }
 

@@ -50,9 +50,85 @@ private fun Context.apps()=packageManager.queryIntentActivities(Intent(Intent.AC
 
 class MainActivity:ComponentActivity(){
     private var light by mutableStateOf(false)
+    private var promptAllFiles by mutableStateOf(false)
+    private var batterySaverOn by mutableStateOf(false)
+    private var activeRefreshHz by mutableStateOf(60f)
+    private val batterySaverReceiver=object:BroadcastReceiver(){
+        override fun onReceive(context:Context?,intent:Intent?){
+            batterySaverOn=isBatterySaverActive()
+            activeRefreshHz=applyRefreshRate()
+            epoch++
+        }
+    }
     private val db by lazy { Library.get(this) }
     private var epoch by mutableIntStateOf(0)
-    private val permission=registerForActivityResult(RequestMultiplePermissions()){ epoch++ }
+    private val permission=registerForActivityResult(RequestMultiplePermissions()){
+        epoch++
+        if(!prefs.getBoolean("pause",false))db.update()
+    }
+    private val startupPermissions=registerForActivityResult(RequestMultiplePermissions()){
+        epoch++
+        if(!prefs.getBoolean("pause",false))db.update()
+        if(android.os.Build.VERSION.SDK_INT>=30 && !allFiles() && !prefs.getBoolean("askedAllFiles",false)){
+            prefs.edit().putBoolean("askedAllFiles",true).apply()
+            promptAllFiles=true
+        }
+    }
+    private val notificationPermission=registerForActivityResult(RequestPermission()){ granted->
+        epoch++
+        if(!granted)note("Notifications disabled. You can allow them in Settings.")
+    }
+    private fun notificationsAllowed():Boolean =
+        android.os.Build.VERSION.SDK_INT<33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED
+    private fun requiredStartupPermissions():Array<String>{
+        val list=mutableListOf(
+            android.Manifest.permission.READ_CONTACTS,
+            android.Manifest.permission.READ_CALENDAR
+        )
+        if(android.os.Build.VERSION.SDK_INT>=33){
+            list+=android.Manifest.permission.READ_MEDIA_IMAGES
+            list+=android.Manifest.permission.READ_MEDIA_VIDEO
+            list+=android.Manifest.permission.READ_MEDIA_AUDIO
+            list+=android.Manifest.permission.POST_NOTIFICATIONS
+            if(android.os.Build.VERSION.SDK_INT>=34){
+                list+=android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            }
+        }else{
+            list+=android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return list.filter {
+            checkSelfPermission(it)!=android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.toTypedArray()
+    }
+    private fun requestStartupPermissionsIfNeeded(){
+        // Requests every runtime permission except Accessibility and Precise reminder times.
+        if(prefs.getBoolean("askedStartupPermissions",false)){
+            if(android.os.Build.VERSION.SDK_INT>=30 && !allFiles() && !prefs.getBoolean("askedAllFiles",false)){
+                prefs.edit().putBoolean("askedAllFiles",true).apply()
+                promptAllFiles=true
+            }
+            return
+        }
+        val missing=requiredStartupPermissions()
+        prefs.edit()
+            .putBoolean("askedStartupPermissions",true)
+            .putBoolean("askedNotifications",true)
+            .putBoolean("askedPhotos",true)
+            .putBoolean("askedVideos",true)
+            .apply()
+        if(missing.isNotEmpty()){
+            runCatching {startupPermissions.launch(missing)}
+        }else if(android.os.Build.VERSION.SDK_INT>=30 && !allFiles() && !prefs.getBoolean("askedAllFiles",false)){
+            prefs.edit().putBoolean("askedAllFiles",true).apply()
+            promptAllFiles=true
+        }
+    }
+    private fun triggerAutoUpdateCheck(){
+        if(prefs.getBoolean("autoUpdate",true)){
+            Thread {runCatching {checkForAppUpdate(notify=true,force=false)}}.start()
+        }
+    }
     private val picker=registerForActivityResult(OpenDocumentTree()){ tree->
         if(tree!=null)runCatching {
             contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -63,17 +139,28 @@ class MainActivity:ComponentActivity(){
     private fun note(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
     override fun onResume(){
         super.onResume()
+        batterySaverOn=isBatterySaverActive()
+        activeRefreshHz=applyRefreshRate()
         epoch++
         if(!loadConsent().accepted)return
+        requestStartupPermissionsIfNeeded()
         schedule()
         scheduleUpdateCheck()
         if(!prefs.getBoolean("pause",false))db.refreshIfNeeded()
-        if(prefs.getBoolean("autoUpdate",true)){
-            Thread {runCatching {checkForAppUpdate(notify=true,force=false)}}.start()
-        }
+        triggerAutoUpdateCheck()
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        batterySaverOn=isBatterySaverActive()
+        activeRefreshHz=applyRefreshRate()
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                batterySaverReceiver,
+                IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
         light=prefs.getBoolean("light",false)
         val initialBars=if(light)androidx.activity.SystemBarStyle.light(0,0) else androidx.activity.SystemBarStyle.dark(0)
         enableEdgeToEdge(initialBars,initialBars)
@@ -91,18 +178,41 @@ class MainActivity:ComponentActivity(){
                                 onAccept={
                                     saveConsentAccepted()
                                     consent=loadConsent()
+                                    requestStartupPermissionsIfNeeded()
                                     schedule()
                                     scheduleUpdateCheck()
                                     if(!prefs.getBoolean("pause",false))db.refreshIfNeeded()
+                                    triggerAutoUpdateCheck()
                                 }
                             )
                         }else{
                             Screen()
                         }
+                        if(promptAllFiles && android.os.Build.VERSION.SDK_INT>=30){
+                            AlertDialog(
+                                onDismissRequest={promptAllFiles=false},
+                                title={Text("Allow all files access?")},
+                                text={Text("This lets NeuroNest search PDFs, documents, and files across your device storage. Indexing stays local on your phone. You can skip this and pick folders later in Settings.")},
+                                confirmButton={
+                                    TextButton({
+                                        promptAllFiles=false
+                                        runCatching {
+                                            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:$packageName")))
+                                        }.onFailure {note("Open Settings to allow file access")}
+                                    }){Text("Allow")}
+                                },
+                                dismissButton={TextButton({promptAllFiles=false}){Text("Not now")}}
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onDestroy(){
+        runCatching {unregisterReceiver(batterySaverReceiver)}
+        super.onDestroy()
     }
 
     @Composable private fun Screen(){
@@ -360,6 +470,32 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                     }
+                    item { Label("Display refresh rate") }
+                    item {
+                        val selectedMode=remember(refresh){prefs.getString("refreshMode",REFRESH_MODE_AUTO)?:REFRESH_MODE_AUTO}
+                        val autoDrop30=remember(refresh){prefs.getBoolean("batterySaver30fps",true)}
+                        val optionsList=remember {buildRefreshOptions(supportedRefreshRatesHz())}
+                        val statusText=if(batterySaverOn && autoDrop30)"Battery saver active · capped at 30 fps"
+                            else "Target: ${activeRefreshHz.toInt()} Hz"
+                        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Label(statusText)
+                            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                optionsList.forEach { opt->
+                                    Chip(opt.label,selectedMode==opt.id){
+                                        prefs.edit().putString("refreshMode",opt.id).apply()
+                                        activeRefreshHz=applyRefreshRate(opt.id,autoDrop30)
+                                        epoch++
+                                    }
+                                }
+                            }
+                            Option("Battery saver 30 fps",if(autoDrop30)"Auto" else "Off"){
+                                val next=!autoDrop30
+                                prefs.edit().putBoolean("batterySaver30fps",next).apply()
+                                activeRefreshHz=applyRefreshRate(selectedMode,next)
+                                epoch++
+                            }
+                        }
+                    }
                     item { Label("On this device  ·  "+db.status) }
                     item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Chip(if(paused)"Resume" else "Pause",false){set("pause",!paused)}
@@ -392,10 +528,23 @@ class MainActivity:ComponentActivity(){
                                 .onFailure {launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
                         }
                     }
-                    item { Label("Updates  ·  v${remember {currentVersionName()}}") }
+                    item {
+                        val notifOn=remember(refresh){notificationsAllowed()}
+                        Option("Notifications",if(notifOn)"Allowed" else "Allow"){
+                            if(android.os.Build.VERSION.SDK_INT>=33 && !notifOn && !prefs.getBoolean("askedNotifications",false)){
+                                prefs.edit().putBoolean("askedNotifications",true).apply()
+                                runCatching {notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}
+                            }else{
+                                runCatching {
+                                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))
+                                }.onFailure {launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
+                            }
+                        }
+                    }
+                    item { Label("Updates  ·  v${remember {currentVersionName()}}  ·  every $UPDATE_INTERVAL_DAYS days") }
                     item {
                         val autoUpd=remember(refresh){prefs.getBoolean("autoUpdate",true)}
-                        Option("Auto-check for updates",if(autoUpd)"Enabled" else "Off"){
+                        Option("Auto-check for updates",if(autoUpd)"Every $UPDATE_INTERVAL_DAYS days" else "Off"){
                             prefs.edit().putBoolean("autoUpdate",!autoUpd).apply()
                             scheduleUpdateCheck()
                             epoch++
@@ -525,7 +674,10 @@ class MainActivity:ComponentActivity(){
                     }
                 }
             } else {
-                Panel(32,Modifier.fillMaxWidth().padding(bottom=16.dp)){
+                val ocrOn=remember(epoch){prefs.getBoolean("ocr",false)}
+                var ocrHintDismissed by remember {mutableStateOf(false)}
+                val showOcrHint=!ocrOn && !ocrHintDismissed && tab!="Web" && (focused || query.isNotBlank())
+                Panel(32,Modifier.fillMaxWidth().padding(bottom=if(showOcrHint)8.dp else 16.dp)){
                     Row(Modifier.padding(horizontal=16.dp,vertical=8.dp).heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically){
                         Icon(Icons.Outlined.Search,null,Modifier.size(24.dp),tint=ink)
                         BasicTextField(query,{query=it.take(180);submitted="";typedWeb=tab=="Web"},Modifier.padding(start=12.dp).weight(1f).onFocusChanged{focused=it.isFocused}.focusRequester(focus),singleLine=true,
@@ -537,6 +689,42 @@ class MainActivity:ComponentActivity(){
                         else IconButton({
                             runCatching {speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}.onFailure {note("Voice recognition unavailable")}
                         },Modifier.size(40.dp).background(tileHigh,androidx.compose.foundation.shape.CircleShape)){Icon(Icons.Outlined.Mic,"Voice search",tint=muted,modifier=Modifier.size(22.dp))}
+                    }
+                }
+                if(showOcrHint){
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom=8.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(card)
+                            .border(1.dp,ice.copy(.30f),RoundedCornerShape(16.dp))
+                            .padding(start=12.dp,end=6.dp,top=6.dp,bottom=6.dp),
+                        verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(8.dp)
+                    ){
+                        Icon(Icons.Outlined.DocumentScanner,null,tint=ice,modifier=Modifier.size(18.dp))
+                        Text(
+                            "Read photo text is off. Enable to search text inside photos.",
+                            color=mist,
+                            fontSize=12.sp,
+                            lineHeight=16.sp,
+                            modifier=Modifier.weight(1f)
+                        )
+                        TextButton({
+                            val photoKey=if(android.os.Build.VERSION.SDK_INT>=33)"Photos" else "Media"
+                            if(!granted(photoKey)){
+                                prefs.edit().putBoolean("asked$photoKey",true).apply()
+                                val req=mutableListOf(sources.getValue(photoKey))
+                                if(android.os.Build.VERSION.SDK_INT>=34)req+=android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                                permission.launch(req.toTypedArray())
+                            }
+                            set("ocr",true)
+                            note("Read photo text enabled")
+                        },contentPadding=PaddingValues(horizontal=10.dp,vertical=4.dp)){
+                            Text("Enable",color=ice,fontWeight=FontWeight.Bold,fontSize=12.sp)
+                        }
+                        IconButton({ocrHintDismissed=true},Modifier.size(28.dp)){
+                            Icon(Icons.Outlined.Close,"Dismiss",tint=muted,modifier=Modifier.size(15.dp))
+                        }
                     }
                 }
                 if(query.isBlank() && tab=="All" && !keyboardOpen){
