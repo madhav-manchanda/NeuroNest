@@ -283,4 +283,13 @@ class QueryTest {
         assertEquals("1.8",info.version)
         assertTrue(info.apkUrl.endsWith("NeuroNest-1.8.apk"))
     }
+
+    @Test fun profileInitialsCalculation() {
+        assertEquals("NN",profileInitials(""))
+        assertEquals("NN",profileInitials("   "))
+        assertEquals("AL",profileInitials("Alex"))
+        assertEquals("AR",profileInitials("Alex Rivera"))
+        assertEquals("AD",profileInitials("  alex   marie   doe  "))
+        assertEquals("A",profileInitials("A"))
+    }
 }

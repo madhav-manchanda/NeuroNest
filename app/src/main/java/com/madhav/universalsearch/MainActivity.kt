@@ -64,6 +64,7 @@ class MainActivity:ComponentActivity(){
     override fun onResume(){
         super.onResume()
         epoch++
+        if(!loadConsent().accepted)return
         schedule()
         scheduleUpdateCheck()
         if(!prefs.getBoolean("pause",false))db.refreshIfNeeded()
@@ -83,7 +84,21 @@ class MainActivity:ComponentActivity(){
                     Box(Modifier.fillMaxSize().background(if(light)Color(0xfffff8f4) else Color.Black).onSizeChanged { studio.size=it }.pointerInput(Unit){
                         awaitPointerEventScope { while(true)studio.light=awaitPointerEvent(PointerEventPass.Initial).changes.first().position }
                     }){
-                        Screen()
+                        var consent by remember { mutableStateOf(loadConsent()) }
+                        if(!consent.accepted){
+                            OnboardingConsentScreen(
+                                readOnly=false,
+                                onAccept={
+                                    saveConsentAccepted()
+                                    consent=loadConsent()
+                                    schedule()
+                                    scheduleUpdateCheck()
+                                    if(!prefs.getBoolean("pause",false))db.refreshIfNeeded()
+                                }
+                            )
+                        }else{
+                            Screen()
+                        }
                     }
                 }
             }
@@ -97,6 +112,23 @@ class MainActivity:ComponentActivity(){
         var page by rememberSaveable { mutableStateOf(if(intent.getStringExtra("section")==REMIND)REMIND else "Search") }
         var selectedSaved by remember {mutableStateOf<Saved?>(null)}
         var savedVersion by remember {mutableIntStateOf(0)}
+        var profileEpoch by remember {mutableIntStateOf(0)}
+        val userProfile=remember(profileEpoch,epoch){loadProfile()}
+        val userAvatar by produceState<ImageBitmap?>(null,userProfile.avatarStamp,profileEpoch){
+            value=if(userProfile.avatarStamp>0L)withContext(Dispatchers.IO){decodeProfileAvatar()} else null
+        }
+        val avatarScope=rememberCoroutineScope()
+        val avatarPicker=rememberLauncherForActivityResult(OpenDocument()){selected->
+            if(selected!=null){
+                avatarScope.launch {
+                    val ok=withContext(Dispatchers.IO){saveProfileAvatar(selected)}
+                    if(ok){
+                        profileEpoch++
+                        note("Profile photo updated")
+                    }else note("Could not load that image")
+                }
+            }
+        }
         val personal=remember(savedVersion,epoch){savedItems()}
         var focused by remember {mutableStateOf(false)}
         val manager=androidx.compose.ui.platform.LocalFocusManager.current
@@ -267,21 +299,28 @@ class MainActivity:ComponentActivity(){
                 key(submitted){Results(submitted){submitted=""}}
                 return@Column
             }
-            TopLine(if(options)"Settings" else if(page=="Search")"NeuroNest" else page,::go)
+            TopLine(if(options)"Settings" else if(page=="Search")"NeuroNest" else page,::go,userProfile.name,userAvatar)
             Column(Modifier.weight(1f)){
             if(page in listOf(SPACE,TICKETS,REMIND)){
                 key(page){CollectionPage(page,personal,selectedSaved){savedVersion++;selectedSaved=null}}
             }else if(page=="Profile"){
-                var history by remember {mutableStateOf(prefs.getBoolean("history",true))}
-                Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    Label("NN   ·   Local profile")
-                    Option("Recent searches",if(history)"On" else "Off"){
-                        history=!history;prefs.edit().putBoolean("history",history).apply()
-                        if(!history){recents=emptyList();saveList("recent",recents)}
+                ProfilePage(
+                    profile=userProfile,
+                    avatar=userAvatar,
+                    onSaveName={newName->
+                        saveProfileName(newName)
+                        profileEpoch++
+                    },
+                    onPickPhoto={
+                        runCatching {avatarPicker.launch(arrayOf("image/*"))}
+                            .onFailure {note("Photo picker unavailable")}
+                    },
+                    onRemovePhoto={
+                        removeProfileAvatar()
+                        profileEpoch++
+                        note("Profile photo removed")
                     }
-                    Option("Pinned files","Clear"){pinned=emptyList();saveList("pins",pinned)}
-                    Option("Sources and access","Manage"){go("Sources")}
-                }
+                )
             }else if(page=="Widgets"){
                 Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     Label("Tap NeuroNest for results over your home screen. Choose the separate shortcut below.")
@@ -303,7 +342,24 @@ class MainActivity:ComponentActivity(){
                     item { Label("App & controls") }
                     item { Option("Actions","Device controls"){go("Actions")} }
                     item { Option("Widgets","Home screen"){go("Widgets")} }
-                    item { Option("Profile","Preferences"){go("Profile")} }
+                    item { Option("Profile",userProfile.name.ifBlank {"Set name"}){go("Profile")} }
+                    item {
+                        val historyOn=remember(refresh){prefs.getBoolean("history",true)}
+                        Option("Recent searches",if(historyOn)"On" else "Off"){
+                            val next=!historyOn
+                            prefs.edit().putBoolean("history",next).apply()
+                            if(!next){recents=emptyList();saveList("recent",recents)}
+                            epoch++
+                        }
+                    }
+                    item {
+                        Option("Pinned files",if(pinned.isEmpty())"None" else "Clear"){
+                            if(pinned.isNotEmpty()){
+                                pinned=emptyList();saveList("pins",pinned)
+                                note("Pinned files cleared")
+                            }
+                        }
+                    }
                     item { Label("On this device  ·  "+db.status) }
                     item { Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Chip(if(paused)"Resume" else "Pause",false){set("pause",!paused)}
@@ -397,6 +453,76 @@ class MainActivity:ComponentActivity(){
                             prefs.edit().putString("shortcut",name).apply();refreshWidgets();epoch++
                         }}
                     }}
+                    item {
+                        val verName=remember {currentVersionName()}
+                        val verCode=remember {
+                            runCatching {
+                                val info=packageManager.getPackageInfo(packageName,0)
+                                if(android.os.Build.VERSION.SDK_INT>=28)info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+                            }.getOrDefault(0L)
+                        }
+                        var showCredits by remember {mutableStateOf(false)}
+                        var showConsent by remember {mutableStateOf(false)}
+                        val consentInfo=remember(refresh){loadConsent()}
+                        if(showConsent){
+                            androidx.compose.ui.window.Dialog(
+                                onDismissRequest={showConsent=false},
+                                properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)
+                            ){
+                                OnboardingConsentScreen(
+                                    readOnly=true,
+                                    acceptedAt=consentInfo.acceptedAt,
+                                    onClose={showConsent=false}
+                                )
+                            }
+                        }
+                        if(showCredits){
+                            val modelNotes=remember {
+                                runCatching {assets.open("MODELS.txt").bufferedReader().use {it.readText()}}.getOrDefault("See repository LICENSE and assets/MODELS.txt.")
+                            }
+                            AlertDialog(
+                                onDismissRequest={showCredits=false},
+                                title={Text("Licenses & Credits")},
+                                text={
+                                    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text("NeuroNest v$verName (build $verCode)",fontWeight=FontWeight.Bold)
+                                        Text("Released under the MIT License.\nCopyright (c) 2026 NeuroNest contributors.")
+                                        HorizontalDivider()
+                                        Text(modelNotes,fontSize=12.sp)
+                                        Text("Fonts: Doto & Instrument Sans (SIL Open Font License 1.1).",fontSize=12.sp)
+                                        Text("Google ML Kit Text Recognition & Image Labeling.",fontSize=12.sp)
+                                    }
+                                },
+                                confirmButton={TextButton({showCredits=false}){Text("Close")}}
+                            )
+                        }
+                        Column(verticalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.padding(top=6.dp)){
+                            Label("About app")
+                            Panel(22,Modifier.fillMaxWidth()){
+                                Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                                    Image(
+                                        painter=androidx.compose.ui.res.painterResource(R.drawable.mark),
+                                        contentDescription="NeuroNest",
+                                        modifier=Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
+                                    )
+                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                                        Text("NeuroNest",color=white,fontFamily=dotFont,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+                                        Text("Version $verName · Build $verCode",color=ice,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+                                        Text("Private, on-device universal search, Mind Space, tickets & reminders.",color=mist,fontSize=12.sp,lineHeight=16.sp)
+                                    }
+                                }
+                            }
+                            Option("Source code","GitHub"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/$UPDATE_REPO")))}
+                            Option("Release notes","View"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/$UPDATE_REPO/releases")))}
+                            Option("Report an issue","Open"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/$UPDATE_REPO/issues")))}
+                            Option("Open-source licenses","Credits"){showCredits=true}
+                            Option("Privacy & terms",if(consentInfo.accepted)"Agreed ✓" else "Review"){showConsent=true}
+                            if(consentInfo.accepted && consentInfo.acceptedAt>0L){
+                                Label("You agreed on ${displayTime(consentInfo.acceptedAt)} that data stays local, permissions are granted by you, and the owner is not responsible.")
+                            }
+                            Option("License","MIT"){launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/$UPDATE_REPO/blob/main/LICENSE")))}
+                        }
+                    }
                 }
             } else {
                 Panel(32,Modifier.fillMaxWidth().padding(bottom=16.dp)){

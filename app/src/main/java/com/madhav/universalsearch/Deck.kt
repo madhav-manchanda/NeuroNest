@@ -46,7 +46,7 @@ private val navIcons=listOf(Icons.Outlined.Search,Icons.Outlined.Bookmarks,Icons
 @Composable fun RoundButton(icon:ImageVector,label:String,click:()->Unit){
     IconButton(click,Modifier.size(44.dp).background(tile,CircleShape)){Icon(icon,label,tint=muted,modifier=Modifier.size(22.dp))}
 }
-@Composable fun TopLine(title:String,go:(String)->Unit){
+@Composable fun TopLine(title:String,go:(String)->Unit,profileName:String="",profileAvatar:ImageBitmap?=null){
     Row(Modifier.fillMaxWidth().padding(top=16.dp,bottom=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Box(Modifier.size(10.dp).background(green,CircleShape))
         Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -54,9 +54,13 @@ private val navIcons=listOf(Icons.Outlined.Search,Icons.Outlined.Bookmarks,Icons
             if(title=="NeuroNest")Text(SimpleDateFormat("MMM d",Locale.getDefault()).format(Date()),fontFamily=dotFont,color=muted,fontSize=14.sp,maxLines=1)
         }
         RoundButton(Icons.Outlined.Settings,"Settings"){go("Sources")}
-        Box(Modifier.size(44.dp).clip(CircleShape).background(crimson).clickable{go("Profile")},contentAlignment=Alignment.Center){
-            Text("NN",fontFamily=bodyFont,color=Color.White,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
-        }
+        ProfileAvatar(
+            name=profileName,
+            avatar=profileAvatar,
+            size=44.dp,
+            fontSize=15.sp,
+            onClick={go("Profile")}
+        )
     }
 }
 @Composable fun Dock(page:String,go:(String)->Unit){
