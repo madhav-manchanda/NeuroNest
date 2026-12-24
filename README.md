@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧠 NeuroNest
+# NeuroNest
 
 **Your private, on-device universal search, Mind Space, smart ticket vault, and automation hub for Android.**
 
@@ -20,7 +20,7 @@
 
 Modern phones scatter your life across dozens of apps, PDFs, screenshots, emails, and bookmarks. **NeuroNest** brings everything together into one fast, local-first Spotlight deck with bundled on-device AI — no subscription, no cloud document uploads, and no API keys required.
 
-## ✨ Features
+## Features
 
 | Feature | What it does |
 | :--- | :--- |
@@ -35,7 +35,7 @@ Modern phones scatter your life across dozens of apps, PDFs, screenshots, emails
 
 ---
 
-## 📥 Installation
+## Installation
 
 1. Open [**Releases → Latest**](https://github.com/madhav-manchanda/NeuroNest/releases/latest) on your Android device (Android 8.0 / API 26 or newer).
 2. Download `NeuroNest-v*.apk`.
@@ -49,7 +49,7 @@ Modern phones scatter your life across dozens of apps, PDFs, screenshots, emails
 
 ---
 
-## 🔒 Privacy & Permissions
+## Privacy & Permissions
 
 All indexing, OCR, embeddings, Q&A, Mind Space storage, tickets, and reminders stay **on your device** in private Android storage. Nothing is uploaded for AI processing.
 
@@ -64,7 +64,7 @@ All indexing, OCR, embeddings, Q&A, Mind Space storage, tickets, and reminders s
 
 ---
 
-## 🏗 Tech Stack
+## Tech Stack
 
 - **UI:** Kotlin, Jetpack Compose, Material 3, Android 13+ AGSL `RuntimeShader`
 - **On-Device ML & OCR:** [ONNX Runtime Android](https://onnxruntime.ai/) (`all-MiniLM-L6-v2` + `DistilBERT base cased distilled SQuAD`, Apache 2.0), Google ML Kit Text Recognition & Image Labeling
@@ -75,7 +75,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/TESTING.md](docs/TEST
 
 ---
 
-## 🛠 Build from Source
+## Build from Source
 
 **Prerequisites:** JDK 17 and Android SDK 35 (`ANDROID_HOME` or `local.properties` configured).
 
@@ -103,7 +103,7 @@ export SIGNING_KEY_PASSWORD=your_key_password
 
 ---
 
-## 🚀 Automated Signed Releases (GitHub Actions)
+## Automated Signed Releases (GitHub Actions)
 
 This repository includes [`.github/workflows/release.yml`](.github/workflows/release.yml), which automatically tests, builds a **signed release APK**, verifies the signature, generates a `SHA256SUMS.txt`, builds categorized changelog notes from git commits, and publishes a **GitHub Release** whenever a `v*` tag is pushed.
 
@@ -147,7 +147,7 @@ GitHub Actions handles the rest and creates the release at `releases/tag/v1.8`. 
 
 ---
 
-## ⚠️ Scope & Known Limitations
+## Scope & Known Limitations
 
 - Initial OCR and indexing on very large photo/document libraries can take time; subsequent refreshes skip unchanged sources.
 - Always double-check AI-extracted answers, roll numbers, and ticket details against the original document or carrier ticket.
@@ -156,7 +156,7 @@ GitHub Actions handles the rest and creates the release at `releases/tag/v1.8`. 
 
 ---
 
-## 🤝 Contributing
+## Contributing
 
 Contributions, bug reports, and feature ideas are welcome!
 
@@ -164,7 +164,7 @@ Contributions, bug reports, and feature ideas are welcome!
 2. Keep changes focused and run `./gradlew :app:testDebugUnitTest :app:assembleDebug`.
 3. Open a Pull Request describing the change and how you tested it.
 
-## 📄 License & Credits
+## License & Credits
 
 Released under the [MIT License](LICENSE) — © 2026 NeuroNest contributors.
 
