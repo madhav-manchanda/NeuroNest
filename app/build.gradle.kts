@@ -21,8 +21,8 @@ android {
         applicationId = "com.madhav.universalsearch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
     }
     androidResources { noCompress += "onnx" }
     if (hasReleaseSigning) {
