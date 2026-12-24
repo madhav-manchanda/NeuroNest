@@ -55,7 +55,7 @@ private val navIcons=listOf(Icons.Outlined.Search,Icons.Outlined.Bookmarks,Icons
         }
         RoundButton(Icons.Outlined.Settings,"Settings"){go("Sources")}
         Box(Modifier.size(44.dp).clip(CircleShape).background(crimson).clickable{go("Profile")},contentAlignment=Alignment.Center){
-            Text("MM",fontFamily=bodyFont,color=Color.White,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
+            Text("NN",fontFamily=bodyFont,color=Color.White,fontWeight=FontWeight.ExtraBold,fontSize=15.sp)
         }
     }
 }

@@ -274,7 +274,7 @@ class MainActivity:ComponentActivity(){
             }else if(page=="Profile"){
                 var history by remember {mutableStateOf(prefs.getBoolean("history",true))}
                 Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    Label("MM   ·   Local profile")
+                    Label("NN   ·   Local profile")
                     Option("Recent searches",if(history)"On" else "Off"){
                         history=!history;prefs.edit().putBoolean("history",history).apply()
                         if(!history){recents=emptyList();saveList("recent",recents)}

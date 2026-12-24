@@ -10,7 +10,7 @@ private val aliases=mapOf("mobile" to "phone","telephone" to "phone","contact" t
     "dept" to "department","org" to "company","organisation" to "company","organization" to "company",
     "adhar" to "aadhar","aadhaar" to "aadhar")
 internal val institutionTerms=setOf("college","university","institute","institution","school","academy","campus")
-internal val institutionHints=institutionTerms+setOf("btech","semester","cgpa","student","degree","graduation","department","manipal","iit","nit","bits","faculty")
+internal val institutionHints=institutionTerms+setOf("btech","semester","cgpa","student","degree","graduation","department","iit","nit","bits","faculty")
 internal fun tokenMatches(docTerms:Set<String>,token:String):Boolean{
     if(token in docTerms)return true
     if(token.length>=4 && token.endsWith("s") && !token.endsWith("ss") && token.dropLast(1) in docTerms)return true

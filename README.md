@@ -25,7 +25,7 @@ Modern phones scatter your life across dozens of apps, PDFs, screenshots, emails
 | Feature | What it does |
 | :--- | :--- |
 | **Spotlight Universal Search** | Search installed apps, system settings, **Contacts** (phone & email with one-tap Call/Email), **Calendar** events, media, and chosen folders in one unified deck. |
-| **On-Device AI Document Q&A** | Ask natural-language questions (e.g. *"madhav roll number"* or *"where does X train?"*) across PDFs, DOCX, XLSX, CSV/TSV, text files, and photos. Combines persistent FTS4 indexing, ML Kit OCR, quantized `all-MiniLM-L6-v2` embeddings, and `DistilBERT SQuAD` extractive answers — even linking facts across two separate documents. |
+| **On-Device AI Document Q&A** | Ask natural-language questions (e.g. *"my roll number"* or *"where does X train?"*) across PDFs, DOCX, XLSX, CSV/TSV, text files, and photos. Combines persistent FTS4 indexing, ML Kit OCR, quantized `all-MiniLM-L6-v2` embeddings, and `DistilBERT SQuAD` extractive answers — even linking facts across two separate documents. |
 | **Mind Space** | Save photos, documents (up to 150 MB), or web links with AI-generated titles & summaries. Photos render with depth-effect previews; links fetch titles, clean descriptions, and preview images (with YouTube, GitHub, Reddit, Wikipedia, and product-page support). |
 | **Smart Tickets Vault** | Import train, flight, bus, movie, or event tickets from images, PDFs, text, or links. Automatically extracts PNR, routes, seats, timings, and fare into structured boarding-pass cards with a pinch-zoom original viewer and live train/flight/bus status links. |
 | **Reminders & Auto-Send** | Exact-alarm reminders with **Medicine**, **Birthday**, and **Occasion** templates and recurring schedules. Optional, strictly opt-in `AccessibilityService` can open WhatsApp, SMS, or Email and send your scheduled message automatically. |
@@ -166,7 +166,7 @@ Contributions, bug reports, and feature ideas are welcome!
 
 ## 📄 License & Credits
 
-Released under the [MIT License](LICENSE) — © 2026 Madhav Manchanda and NeuroNest contributors.
+Released under the [MIT License](LICENSE) — © 2026 NeuroNest contributors.
 
 Bundled model weights and licenses (see `app/src/main/assets/MODELS.txt`):
 - [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) — Apache 2.0
